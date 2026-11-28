@@ -5,7 +5,7 @@ The market-data provider is replaced in `wiring.py`, so no test reaches the
 network; background tasks that would open their own session are stubbed.
 """
 
-from datetime import date, timedelta
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
@@ -14,12 +14,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.conftest import CurrencyCodes, IntegrationData
+from app.core.utils import utc_today
 from app.modules.assets import entrypoints
 from app.modules.assets import wiring as assets_wiring
 from app.modules.assets.models import Asset, AssetPrice, Currency, FxRate
 from app.modules.assets.tests.fakes import FakeMarketDataProvider, make_quote
 
-TODAY = date.today()
+TODAY = utc_today()
 YESTERDAY = TODAY - timedelta(days=1)
 
 

@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 
 from app.core.market_data import MarketDataUnavailableError
+from app.core.utils import utc_today
 from app.infrastructure.market_data import yahoo
 from app.infrastructure.market_data.yahoo import YahooFinanceProvider
 
@@ -193,7 +194,7 @@ def test_fetch_close_history_is_end_exclusive_and_drops_gaps(
     }
     assert FakeTicker.history_kwargs == {
         "start": date(2026, 1, 5),
-        "end": date.today() + timedelta(days=1),
+        "end": utc_today() + timedelta(days=1),
         "interval": "1d",
         "auto_adjust": False,
         "actions": True,

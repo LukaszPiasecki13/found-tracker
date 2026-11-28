@@ -98,3 +98,12 @@ def test_refresh_rejects_empty_token(
 
     assert response.status_code == 422
     auth_service.refresh.assert_not_called()
+
+
+def test_refresh_rejects_an_oversized_token_before_the_service(
+    client: TestClient, auth_service: MagicMock
+) -> None:
+    response = client.post("/auth/token/refresh", json={"refresh": "x" * 1025})
+
+    assert response.status_code == 422
+    auth_service.refresh.assert_not_called()

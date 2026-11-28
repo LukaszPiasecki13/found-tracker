@@ -3,6 +3,7 @@
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from app.core.passwords import MAX_PASSWORD_BYTES
+from app.modules.security.constants import MAX_REFRESH_TOKEN_LENGTH
 
 
 class LoginRequest(BaseModel):
@@ -30,7 +31,7 @@ class TokenRefreshRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    refresh: str = Field(min_length=1)
+    refresh: str = Field(min_length=1, max_length=MAX_REFRESH_TOKEN_LENGTH)
 
 
 class TokenResponse(BaseModel):

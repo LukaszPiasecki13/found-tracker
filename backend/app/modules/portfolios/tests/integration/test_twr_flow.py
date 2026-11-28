@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.conftest import IntegrationData
+from app.core.utils import utc_today
 from app.modules.assets import wiring as assets_wiring
 from app.modules.assets.models import Asset, AssetClass, Currency
 from app.modules.assets.tests.fakes import FakeMarketDataProvider
@@ -64,7 +65,7 @@ def _history() -> dict[date, D]:
     """100 until 10 January 2025, 110 from the 11th on, every day to today."""
     closes: dict[date, Decimal] = {}
     day = FIRST
-    while day <= date.today():
+    while day <= utc_today():
         closes[day] = D("100") if day <= date(2025, 1, 10) else D("110")
         day += timedelta(days=1)
     return closes
