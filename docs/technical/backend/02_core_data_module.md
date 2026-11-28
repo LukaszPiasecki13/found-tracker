@@ -1,7 +1,7 @@
 ---
 id: be-core-data-module
 status: current
-last_reviewed: 2026-10-01
+last_reviewed: 2026-11-28
 type: mixed
 scope: backend/core_data
 applies_to:
@@ -33,7 +33,7 @@ Prefiks `/auth` jest historyczny (kompatybilność z frontendem); logowanie leż
 
 ## 3. Reguły biznesowe
 
-- E-mail unikalny (konflikt → `ConflictError`, HTTP 409, `code=EMAIL_ALREADY_REGISTERED`); porównanie po normalizacji (`strip().lower()`), sprawdzenie i zapis w jednym `transaction()`.
+- E-mail unikalny (konflikt → `ConflictError`, HTTP 409, `code=EMAIL_ALREADY_REGISTERED`); porównanie po normalizacji (`strip().lower()`), sprawdzenie i zapis w jednym `transaction()`; wyścig dwóch rejestracji tego samego e-maila (unikalny indeks) daje ten sam 409, nie 500.
 - Hasło hashuje `security` (`hash_password`, funkcja z `security/services/password.py`). `core_data` importuje ją bezpośrednio; `security` zależy od `core_data` przez `UserService` — to cykl importów modułów (`core_data.services` → `security.services.password` → …, `security.services.auth` → `core_data.services`), tolerowany dzięki pustemu `security/services/__init__.py`; szczegóły w [`03_security_module.md` §4](./03_security_module.md#4-układ).
 - Serwis wystawia dla innych modułów: `find_by_id`, `find_by_email` (zwracają `None`), `register`. Repozytorium: `find_by_id`, `get_by_id` (`USER_NOT_FOUND`), `find_by_email`, `create` (tylko `add` + `flush`).
 - Schemat żądania `UserCreateRequest` ma `extra="forbid"`; odpowiedź `UserResponse` nie zawiera `password_hash`.

@@ -8,8 +8,6 @@ whatever the router include order.
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Request
 
-from app.core.errors import BondTermsNotFoundError
-from app.core.market_data import BondDataProvider
 from app.core.rate_limit import limiter
 from app.modules.assets import entrypoints
 from app.modules.assets.constants import (
@@ -19,11 +17,9 @@ from app.modules.assets.constants import (
 )
 from app.modules.assets.dependencies import (
     get_asset_service,
-    get_bond_data_provider,
     get_bond_data_service,
     get_market_data_service,
 )
-from app.modules.assets.exceptions import AssetNotABondError
 from app.modules.assets.schemas.assets import (
     AssetCreateRequest,
     AssetDetailResponse,
@@ -108,48 +104,30 @@ def create_from_yahoo(
 def search_bond_series(
     request: Request,
     series_code: str,
-    provider: BondDataProvider = Depends(get_bond_data_provider),
+    service: BondDataService = Depends(get_bond_data_service),
 ):
     """Look up a bond series' terms from the data provider, to prefill the
     registration form. 404 if the provider doesn't know this series; 502
     (`BOND_DATA_UNAVAILABLE`) if the provider itself can't be reached."""
-    terms = provider.fetch_series(series_code)
-    if terms is None:
-        raise BondTermsNotFoundError(f"Bond series {series_code} not found")
-    return BondSeriesSearchResponse.from_port(terms)
+    return BondSeriesSearchResponse.from_port(service.lookup_series(series_code))
 
 
 @router.post(
-    "/{asset_id:int}/bond-terms", response_model=BondTermsResponse, status_code=201
+    "/{asset_id:int}/bond-terms",
+    dependencies=[Depends(get_current_admin)],
+    response_model=BondTermsResponse,
+    status_code=201,
 )
 def register_bond_terms(
     asset_id: int,
     data: BondTermsCreateRequest,
-    assets: AssetService = Depends(get_asset_service),
-    bonds: BondDataService = Depends(get_bond_data_service),
+    service: BondDataService = Depends(get_bond_data_service),
 ):
     """Register (or replace) the bond series terms backing `asset_id`. Always
     stored as `source="manual"`, so the daily sync job never overwrites it.
-    404 if the asset doesn't exist; 400 (`ASSET_NOT_A_BOND`) if it isn't
-    `asset_type="bond"`."""
-    asset = assets.get_by_id(asset_id)
-    if asset.asset_type != "bond":
-        raise AssetNotABondError
-    terms = bonds.register_series(
-        asset_id=asset_id,
-        bond_symbol=data.bond_symbol,
-        series_code=data.series_code,
-        nominal_value=data.nominal_value,
-        issue_date=data.issue_date,
-        maturity_date=data.maturity_date,
-        capitalization=data.capitalization,
-        first_period_rate=data.first_period_rate,
-        reference_type=data.reference_type,
-        margin=data.margin,
-        redemption_fee=data.redemption_fee,
-        source="manual",
-    )
-    return BondTermsResponse.model_validate(terms)
+    Administrator-only: the terms price the bond for every user. 404 if the
+    asset doesn't exist; 400 (`ASSET_NOT_A_BOND`) if it isn't a bond."""
+    return service.register_manual(asset_id, data.to_port())
 
 
 @router.get("/data-status", response_model=DataStatusResponse)

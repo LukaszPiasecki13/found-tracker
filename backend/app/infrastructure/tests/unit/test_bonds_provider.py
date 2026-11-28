@@ -142,3 +142,30 @@ def test_fetch_cpi_returns_none_when_feed_has_no_values(
     provider = BondDataProviderImpl()
 
     assert provider.fetch_cpi() is None
+
+
+# --- Malformed feed: a provider failure, never a bare ValueError (HTTP 500) ---
+
+
+def test_a_malformed_series_code_in_the_feed_is_a_provider_failure() -> None:
+    # Known symbol, but "1X" is not a month: `int()` used to escape as ValueError.
+    with pytest.raises(BondDataUnavailableError):
+        bonds._parse_bond_entry("EDO1X36" + "0535" + "0200" + "0300")
+
+
+def test_a_month_outside_the_calendar_is_a_provider_failure() -> None:
+    with pytest.raises(BondDataUnavailableError):
+        bonds._parse_bond_entry("EDO1336" + "0535" + "0200" + "0300")
+
+
+def test_a_malformed_cpi_start_month_is_a_provider_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(bonds, "_fetch_text", lambda path: "S2014AB1034")
+
+    with pytest.raises(BondDataUnavailableError):
+        BondDataProviderImpl().fetch_cpi_history()
+
+
+def test_fetch_series_normalizes_the_requested_code() -> None:
+    assert BondDataProviderImpl().fetch_series(" edo1036 ") is not None

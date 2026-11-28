@@ -97,3 +97,28 @@ def test_request_schema_forbids_unknown_fields() -> None:
         UserCreateRequest.model_validate(
             {"email": "user@example.com", "password": "StrongPass123", "role": "x"}
         )
+
+
+def test_register_translates_a_lost_race_on_the_unique_email(
+    service: UserService,
+    repo: MagicMock,
+    session: MagicMock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression: two sign-ups with one e-mail both pass the lookup; the loser's
+    commit hits the unique index and used to surface as a 500."""
+    from sqlalchemy.exc import IntegrityError
+
+    monkeypatch.setattr(
+        "app.modules.core_data.services.users.hash_password", lambda password: "h"
+    )
+    repo.find_by_email.return_value = None
+    session.commit.side_effect = IntegrityError("INSERT", {}, Exception("unique"))
+
+    with pytest.raises(ConflictError) as raised:
+        service.register(
+            UserCreateRequest(email="race@example.com", password="StrongPass123")
+        )
+
+    assert raised.value.code == "EMAIL_ALREADY_REGISTERED"
+    session.rollback.assert_called_once()

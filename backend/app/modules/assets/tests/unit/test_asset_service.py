@@ -922,3 +922,52 @@ def _list_asset(**overrides: object) -> SimpleNamespace:
     }
     values.update(overrides)
     return SimpleNamespace(**values)
+
+
+# --- seed_benchmarks (ADR-0023) ---
+
+
+def test_seed_benchmarks_tags_every_benchmark_as_index_in_one_transaction(
+    service: AssetService,
+    asset_repo: MagicMock,
+    currencies: MagicMock,
+    session: MagicMock,
+) -> None:
+    currencies.get_or_create_by_code.side_effect = lambda code: SimpleNamespace(
+        id={"USD": 1, "PLN": 2}[code]
+    )
+    existing = {
+        "^GSPC": SimpleNamespace(id=10, asset_type="stock"),
+        "^NDX": SimpleNamespace(id=11, asset_type="stock"),
+        # Already tagged by an earlier run - left alone (idempotent).
+        "ETFBW20TR.WA": SimpleNamespace(id=12, asset_type="index"),
+    }
+    asset_repo.find_by_ticker.side_effect = lambda ticker: existing[ticker]
+
+    assert service.seed_benchmarks() == [10, 11, 12]
+
+    assert {asset.asset_type for asset in existing.values()} == {"index"}
+    assert asset_repo.update.call_count == 2
+    session.commit.assert_called_once()
+
+
+def test_seed_benchmarks_creates_a_missing_benchmark(
+    service: AssetService,
+    asset_repo: MagicMock,
+    asset_classes: MagicMock,
+    currencies: MagicMock,
+    provider: FakeMarketDataProvider,
+) -> None:
+    currencies.get_or_create_by_code.return_value = SimpleNamespace(id=1)
+    asset_classes.get_or_create_by_name.return_value = SimpleNamespace(id=3)
+    asset_repo.find_by_ticker.return_value = None
+    asset_repo.create.side_effect = lambda **fields: SimpleNamespace(
+        id=len(asset_repo.create.call_args_list), **fields
+    )
+
+    service.seed_benchmarks()
+
+    asset_classes.get_or_create_by_name.assert_called_with("Index")
+    created = [call.kwargs["ticker"] for call in asset_repo.create.call_args_list]
+    assert created == ["^GSPC", "^NDX", "ETFBW20TR.WA"]
+    assert asset_repo.update.call_count == 3  # each re-tagged as "index"

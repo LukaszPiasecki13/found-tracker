@@ -113,6 +113,7 @@ def daily_repo(session: MagicMock, stored: list[PortfolioDaily]) -> MagicMock:
     repo.commit = session.commit
     repo.rollback = session.rollback
     repo.transaction = partial(SQLRepository.transaction, repo)
+    repo.recover_on_db_error = partial(SQLRepository.recover_on_db_error, repo)
 
     def last_row(
         portfolio_id: int, *, before: date | None = None
@@ -551,3 +552,21 @@ def test_a_mark_cleared_by_a_concurrent_rebuild_is_current_not_unknown(
 
     assert result is not None
     assert result.pct == D("10")
+
+
+def test_a_database_error_rolls_the_session_back_and_gives_no_return(
+    service: SnapshotService,
+    portfolio: Any,
+    daily_repo: MagicMock,
+    session: MagicMock,
+) -> None:
+    """Regression: a failed read (statement timeout) outside `transaction()`
+    left the session's transaction aborted, so the next portfolio of the same
+    list request failed with a 500. The session is rolled back now."""
+    from sqlalchemy.exc import OperationalError
+
+    daily_repo.last_row.side_effect = OperationalError("SELECT", {}, None)
+
+    assert service.twr(portfolio, D("1100")) is None
+
+    session.rollback.assert_called_once()

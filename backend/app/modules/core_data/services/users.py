@@ -1,5 +1,7 @@
 """User management service."""
 
+from sqlalchemy.exc import IntegrityError
+
 from app.core.errors import ConflictError
 from app.core.passwords import (
     hash_password,
@@ -8,6 +10,10 @@ from app.core.passwords import (
 from app.modules.core_data.models.user import User
 from app.modules.core_data.repositories.users import UserRepository
 from app.modules.core_data.schemas.users import UserCreateRequest
+
+
+def _email_taken() -> ConflictError:
+    return ConflictError("Email already registered", code="EMAIL_ALREADY_REGISTERED")
 
 
 class UserService:
@@ -24,14 +30,15 @@ class UserService:
         """Create an account; the e-mail must be unique."""
         email = self._normalize_email(data.email)
         validate_password_length(data.password)
-        with self._repo.transaction():
-            if self._repo.find_by_email(email):
-                raise ConflictError(
-                    "Email already registered", code="EMAIL_ALREADY_REGISTERED"
-                )
-            return self._repo.create(
-                email=email, password_hash=hash_password(data.password)
-            )
+        password_hash = hash_password(data.password)
+        try:
+            with self._repo.transaction():
+                if self._repo.find_by_email(email):
+                    raise _email_taken()
+                return self._repo.create(email=email, password_hash=password_hash)
+        except IntegrityError as err:
+            # A concurrent sign-up with the same e-mail won the unique index.
+            raise _email_taken() from err
 
     def find_by_id(self, user_id: int) -> User | None:
         """Look up a user by ID, returning None instead of raising."""

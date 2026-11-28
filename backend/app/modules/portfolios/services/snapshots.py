@@ -134,26 +134,31 @@ class SnapshotService:
         today = self._today()
         yesterday = today - _ONE_DAY
         try:
-            first_day = dated[0].day
-            if not self._is_current(
-                portfolio, first_day, yesterday
-            ) and not self._rebuild(portfolio, assets, foreign, first_day, yesterday):
-                return None
-            # After the rebuild: it is what fetches an asset's missing history.
-            priceless = self._priceless(assets)
-            stored = self._daily.last_row(portfolio.id)
-            previous = _row(stored) if stored is not None else None
-            if priceless or foreign:
-                index = self._index_today(dated, assets, foreign, previous, today)
-            else:
-                flow = sum(
-                    (external_flow(d.operation) for d in dated if d.day >= today),
-                    Decimal(0),
-                )
-                index = self._builder.index_after(previous, flow, current_value)
+            # A failed statement (the database's statement timeout, a lock) must
+            # not fail the whole list: the return is simply not known now. The
+            # session is rolled back first, or every later query of the request
+            # would fail on the aborted transaction too.
+            with self._daily.recover_on_db_error():
+                first_day = dated[0].day
+                if not self._is_current(
+                    portfolio, first_day, yesterday
+                ) and not self._rebuild(
+                    portfolio, assets, foreign, first_day, yesterday
+                ):
+                    return None
+                # After the rebuild: it is what fetches an asset's missing history.
+                priceless = self._priceless(assets)
+                stored = self._daily.last_row(portfolio.id)
+                previous = _row(stored) if stored is not None else None
+                if priceless or foreign:
+                    index = self._index_today(dated, assets, foreign, previous, today)
+                else:
+                    flow = sum(
+                        (external_flow(d.operation) for d in dated if d.day >= today),
+                        Decimal(0),
+                    )
+                    index = self._builder.index_after(previous, flow, current_value)
         except MarketDataUnavailableError, PortfolioDomainError, SQLAlchemyError:
-            # A failed write of the history (the database's statement timeout, a lock)
-            # must not fail the whole list: the return is simply not known now.
             logger.info(
                 "Return of portfolio %s not computed", portfolio.id, exc_info=True
             )

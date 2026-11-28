@@ -1,7 +1,6 @@
 """Bond pricing service: calculates and stores synthetic bond prices."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
@@ -11,9 +10,9 @@ from app.modules.assets.domain.bond_accrual import BondTerms as DomainBondTerms
 from app.modules.assets.domain.bond_accrual import accrue_interest
 from app.modules.assets.models.assets import Asset
 from app.modules.assets.models.bond_terms import BondTerms
-from app.modules.assets.repositories.assets import AssetRepository
 from app.modules.assets.repositories.prices import PriceRepository
 from app.modules.assets.services.bond_data import BondDataService
+from app.modules.assets.services.prices import PriceService
 
 
 def _to_domain_terms(orm: BondTerms) -> DomainBondTerms:
@@ -33,26 +32,24 @@ def _to_domain_terms(orm: BondTerms) -> DomainBondTerms:
     )
 
 
-@dataclass(frozen=True, slots=True)
-class RefreshResult:
-    """Result of a bond price refresh operation."""
-
-    ok: int  # Number successfully calculated and stored
-    failed: int  # Number that failed (e.g., missing terms, calculation error)
-
-
 class BondPricingService:
-    """Calculates and stores synthetic bond prices (daily accrual)."""
+    """Calculates and stores synthetic bond prices (daily accrual).
+
+    Prices are written through `PriceService.record_closes`, the one write path
+    of the history: it drops values the column cannot hold and re-derives the
+    `current_price` cache, so a manual close keeps outranking the synthetic one
+    (ADR-0015)."""
 
     def __init__(
         self,
         bond_data: BondDataService,
-        prices: PriceRepository,
-        assets: AssetRepository,
+        prices: PriceService,
+        price_repo: PriceRepository,
     ) -> None:
         self._bond_data = bond_data
         self._prices = prices
-        self._assets = assets
+        # The transaction boundary only; every write goes through `prices`.
+        self._price_repo = price_repo
 
     def calculate_price(
         self,
@@ -83,50 +80,31 @@ class BondPricingService:
         nbp_rate: Decimal | None = None,
         cpi_history: Mapping[date, Decimal] | None = None,
     ) -> int:
-        """Calculate and store today's synthetic prices for bonds.
+        """Calculate and store the synthetic price of each bond on `as_of`
+        (`source="bonds"`, synthetic); returns how many were stored.
 
-        Returns: number of bonds successfully updated.
-
-        For each bond asset:
-        1. Load BondTerms
-        2. Calculate synthetic price = nominal * accrual_coefficient
-        3. Store in assets_price with source="bonds", is_synthetic=True
-        4. Update Asset.current_price cache
-
-        Skips bonds without registered terms (missing BondTerms).
-        Skips calculation errors (logs but continues).
+        A bond without registered terms, one whose accrual cannot be computed
+        (e.g. a missing CPI reading) and one whose price does not fit the
+        column are skipped; one bond failing never rolls back the others.
         """
         ok_count = 0
-
-        with self._prices.transaction():
+        with self._price_repo.transaction():
             for bond_asset in bonds:
                 terms_orm = self._bond_data.find_terms(bond_asset.id)
                 if terms_orm is None:
-                    # No terms registered for this bond, skip
                     continue
-
                 try:
-                    # One bond failing must not roll back the others.
-                    with self._prices.savepoint():
+                    with self._price_repo.savepoint():
                         synthetic_price = self.calculate_price(
                             terms_orm, as_of, nbp_rate, cpi_history
                         )
-                        self._prices.upsert(
-                            asset_id=bond_asset.id,
-                            price_date=as_of,
-                            close=synthetic_price,
-                            currency_id=bond_asset.currency_id,
+                        stored = self._prices.record_closes(
+                            bond_asset,
+                            {as_of: synthetic_price},
                             source=SOURCE_BONDS,
                             is_synthetic=True,
                         )
-                        bond_asset.current_price = synthetic_price
-                        self._assets.persist(bond_asset)
                 except BondAccrualFailedError:
-                    # Skip this bond on error (e.g., missing CPI for
-                    # inflation-linked bonds). Logging is done by the
-                    # caller/infrastructure layer.
                     continue
-                else:
-                    ok_count += 1
-
+                ok_count += stored
         return ok_count

@@ -1,6 +1,7 @@
 """Shared reference data (assets, asset classes, currencies, prices, exchange
-rates) may be changed only by an administrator; reading, creating an asset,
-importing one and queuing a price refresh stay open to every signed-in user."""
+rates, bond series terms) may be changed only by an administrator; reading,
+creating an asset, importing one and queuing a price refresh stay open to every
+signed-in user."""
 
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -15,6 +16,7 @@ from app.modules.assets.api import router
 from app.modules.assets.dependencies import (
     get_asset_class_service,
     get_asset_service,
+    get_bond_data_service,
     get_currency_service,
     get_fx_rate_service,
     get_price_service,
@@ -32,6 +34,7 @@ def _client(email: str) -> TestClient:
         get_currency_service,
         get_price_service,
         get_fx_rate_service,
+        get_bond_data_service,
     ):
         app.dependency_overrides[dependency] = lambda: MagicMock()
     app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
@@ -64,6 +67,7 @@ def admins(monkeypatch: pytest.MonkeyPatch) -> None:
         ("put", "/assets/1/prices/2026-10-01"),
         ("delete", "/assets/1/prices/2026-10-01"),
         ("put", "/assets/fx-rates"),
+        ("post", "/assets/1/bond-terms"),
     ],
 )
 def test_a_regular_user_cannot_change_shared_data(method: str, path: str) -> None:

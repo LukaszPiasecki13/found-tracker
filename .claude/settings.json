@@ -3,6 +3,8 @@
     "allow": [
       "Bash(*)",
       "PowerShell(*)",
+      "Edit(./**)",
+      "Write(./**)",
       "Bash(pytest*)",
       "Bash(ruff check*)",
       "Bash(ruff format*)",
@@ -209,13 +211,10 @@
     ],
     "defaultMode": "auto"
   },
-  "enabledPlugins": {
-    "ai-tools@ai-tools": true
-  },
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|PowerShell|Edit|Write|NotebookEdit|WebFetch|mcp__",
+        "matcher": "Bash|PowerShell|WebFetch|mcp__",
         "hooks": [
           {
             "type": "command",
@@ -225,5 +224,8 @@
         ]
       }
     ]
+  },
+  "enabledPlugins": {
+    "ai-tools@ai-tools": true
   }
 }

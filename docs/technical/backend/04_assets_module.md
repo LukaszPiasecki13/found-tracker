@@ -1,7 +1,7 @@
 ---
 id: be-assets-module
 status: current
-last_reviewed: 2026-10-05
+last_reviewed: 2026-11-28
 type: mixed
 scope: backend/assets
 applies_to:
@@ -36,7 +36,7 @@ Modele w stylu `Mapped[...]`/`mapped_column`; kwoty i kursy to `Decimal` ([ADR-0
 
 ## 2. Endpointy
 
-Wszystkie wymagają zalogowanego użytkownika (`get_current_user`). Zapis danych współdzielonych (`PUT/PATCH/DELETE` walorów, walut, klas; archiwizacja; ręczne ceny i kursy) wymaga administratora (`get_current_admin`, `ADMIN_EMAILS`) — `403 ADMIN_REQUIRED`. Parametry ścieżki mają konwerter `:int`, więc statyczne ścieżki (`/assets/asset-classes`, `/assets/currencies`, `/assets/fx-rates`, `/assets/search-yahoo`, `/assets/data-status`, `/assets/refresh-prices`) nigdy nie trafiają do `/{id}`, niezależnie od kolejności routerów.
+Wszystkie wymagają zalogowanego użytkownika (`get_current_user`). Zapis danych współdzielonych (`PUT/PATCH/DELETE` walorów, walut, klas; archiwizacja; ręczne ceny i kursy; parametry serii obligacji `POST /assets/{id}/bond-terms`) wymaga administratora (`get_current_admin`, `ADMIN_EMAILS`) — `403 ADMIN_REQUIRED`. Parametry ścieżki mają konwerter `:int`, więc statyczne ścieżki (`/assets/asset-classes`, `/assets/currencies`, `/assets/fx-rates`, `/assets/search-yahoo`, `/assets/data-status`, `/assets/refresh-prices`) nigdy nie trafiają do `/{id}`, niezależnie od kolejności routerów.
 
 | Metoda i ścieżka | Opis |
 |---|---|
@@ -67,7 +67,9 @@ Odpowiedzi waloru niosą `isin`, `mic`, `country`, `asset_type`, `archived_at` o
 - **Historia jest idempotentna**: ponowny zapis tego samego dnia i źródła nadpisuje wiersz. Odświeżenie pisze pod dzisiejszą datą serwera (`date.today()`), więc dwa uruchomienia w jeden dzień dają jeden wiersz. Wartość od dostawcy, która po zaokrągleniu do 9 miejsc jest zerem albo przepełnia kolumnę, jest pomijana, a błąd zapisu jednego waloru (savepoint) nie cofa pozostałych. Żądania z więcej niż 9 miejscami po przecinku → 422.
 - **Daty z przyszłości** w ręcznej cenie i ręcznym kursie → 400 `DATE_IN_FUTURE`; `from` > `to` albo za długi forward-fill → 400 `INVALID_DATE_RANGE`; waluta ceny ≠ waluta waloru → 400 `PRICE_CURRENCY_MISMATCH`.
 - **Utworzenie z dostawcy:** klasa z `quoteType` (ETF→„ETF”, CRYPTOCURRENCY/CRYPTO→„Crypto”, MUTUALFUND→„Mutual Fund”, inaczej „Stock”), waluta z notowania (domyślnie USD); obie tworzone, gdy ich brak. Cena = pierwsza niezerowa z `currentPrice`, `regularMarketPrice`, `previousClose`.
-- **Dane rynkowe są zależnością zewnętrzną:** błąd pobrania to sytuacja normalna. Wyszukiwanie przy awarii dostawcy zwraca pustą listę. Odświeżanie cen (`refresh_asset_prices`) i kursów (`refresh_currency_rates`, waluta bazowa = 1) jest best-effort per pozycja: błąd jednego tickera/waluty jest logowany i pomijany, nie przerywa reszty. Pobranie następuje przed transakcją.
+- **Dane rynkowe są zależnością zewnętrzną:** błąd pobrania to sytuacja normalna. Wyszukiwanie przy awarii dostawcy zwraca pustą listę. Odświeżanie cen (`refresh_asset_prices`) i kursów (`refresh_currency_rates`, waluta bazowa = 1) jest best-effort per pozycja: błąd jednego tickera/waluty jest logowany i pomijany, nie przerywa reszty. Pobranie następuje przed transakcją; licznik odświeżonych walut nie obejmuje tych, których zapis się nie udał.
+- **Obligacje:** logika serii (podgląd z dostawcy `lookup_series`, ręczna rejestracja `register_manual` → `source=manual`, synchronizacja `sync_from_provider` — ręczne parametry nigdy nie są nadpisywane) żyje w `BondDataService`; router i entrypoint tylko delegują. Cenę syntetyczną `BondPricingService` zapisuje przez `PriceService.record_closes`, więc cache `current_price` wylicza się z historii (ręczna cena dnia nadal wygrywa), a wartość spoza kolumny jest pomijana. Uszkodzony feed `portfel-dane` (zły kod serii, miesiąc, start CPI) → `BOND_DATA_UNAVAILABLE` (502), nie 500.
+- **Benchmarki** (`BENCHMARK_ASSETS` w `constants.py`): `AssetService.seed_benchmarks` tworzy brakujące indeksy w jednej transakcji i oznacza je `asset_type=index`; `entrypoints.seed_benchmark_assets` tylko ją woła.
 
 ### Kody błędów
 

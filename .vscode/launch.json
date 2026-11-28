@@ -16,22 +16,27 @@
             "name": "Python Debugger",
             "type": "debugpy",
             "request": "launch",
-            "program": "${workspaceFolder}/backend/manage.py",
+            "python": "${workspaceFolder}/.venv/Scripts/python.exe",
+            "module": "uvicorn",
             "args": [
-                "runserver"
+                "app.main:app",
+                "--reload"
             ],
-            "django": true,
-            "autoStartBrowser": false
+            "cwd": "${workspaceFolder}/backend",
+            "justMyCode": true
         },
 
         {
             "name": "Pytest",
-            "type": "python",
+            "type": "debugpy",
             "request": "launch",
-            "module" : "pytest",
+            "python": "${workspaceFolder}/.venv/Scripts/python.exe",
+            "module": "pytest",
             "args": [
-                "${workspaceFolder}/backend/api/tests/test_views.py"
+                "-m",
+                "not integration"
             ],
+            "cwd": "${workspaceFolder}/backend",
             "justMyCode": true
           }
     ],

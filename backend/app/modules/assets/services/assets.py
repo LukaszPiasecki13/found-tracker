@@ -14,8 +14,11 @@ from sqlalchemy.exc import IntegrityError
 from app.core.entities import apply_changes
 from app.core.market_data import MarketDataUnavailableError, Quote
 from app.modules.assets.constants import (
+    BENCHMARK_ASSET_CLASS,
+    BENCHMARK_ASSETS,
     DEFAULT_ASSET_CLASS_NAME,
     DEFAULT_ASSET_TYPE,
+    INDEX_ASSET_TYPE,
     LOCAL_SEARCH_LIMIT,
     QUOTE_TYPE_ASSET_CLASSES,
     QUOTE_TYPE_ASSET_TYPES,
@@ -327,6 +330,26 @@ class AssetService:
         except IntegrityError as err:
             self._raise_if_taken(ticker, None, err)
             raise
+
+    def seed_benchmarks(self) -> list[int]:
+        """Make sure every benchmark index (`BENCHMARK_ASSETS`) exists as an
+        `index` asset, in one transaction; returns their ids in that order.
+        Idempotent: an existing asset is kept, only re-tagged as `index` when it
+        is not one yet."""
+        asset_ids: list[int] = []
+        with self._repo.transaction():
+            for ticker, fallback_code in BENCHMARK_ASSETS:
+                fallback = self._currencies.get_or_create_by_code(fallback_code)
+                asset = self.get_or_create_by_ticker(
+                    ticker,
+                    asset_class_name=BENCHMARK_ASSET_CLASS,
+                    fallback_currency_id=fallback.id,
+                )
+                if asset.asset_type != INDEX_ASSET_TYPE:
+                    asset.asset_type = INDEX_ASSET_TYPE
+                    self._repo.update(asset)
+                asset_ids.append(asset.id)
+        return asset_ids
 
     # --- Cores for multi-module operations (caller owns the transaction) ---
 

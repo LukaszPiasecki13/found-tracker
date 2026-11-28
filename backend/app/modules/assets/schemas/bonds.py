@@ -24,9 +24,9 @@ def _check_choice(value: str, choices: tuple[str, ...], field: str) -> str:
 
 
 class BondTermsCreateRequest(BaseModel):
-    """What a user submits to register a bond series for an asset. Always
-    stored with `source="manual"` (the API layer sets it), so the daily
-    sync job never overwrites it."""
+    """What an administrator submits to register a bond series for an asset.
+    Always stored with `source="manual"` (`BondDataService.register_manual`),
+    so the daily sync job never overwrites it."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -57,6 +57,20 @@ class BondTermsCreateRequest(BaseModel):
         if value is None:
             return None
         return _check_choice(value, REFERENCE_TYPES, "reference_type")
+
+    def to_port(self) -> BondTermsPort:
+        return BondTermsPort(
+            bond_symbol=self.bond_symbol,
+            series_code=self.series_code,
+            nominal_value=self.nominal_value,
+            issue_date=self.issue_date,
+            maturity_date=self.maturity_date,
+            capitalization=self.capitalization,
+            first_period_rate=self.first_period_rate,
+            reference_type=self.reference_type,
+            margin=self.margin,
+            redemption_fee=self.redemption_fee,
+        )
 
 
 class BondTermsResponse(BaseModel):

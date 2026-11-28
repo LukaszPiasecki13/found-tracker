@@ -220,10 +220,12 @@ class MarketDataService:
                 rates.append((currency, rate))
 
         today = self._today()
+        updated = 0
         with self._currency_repo.transaction():
             for currency, rate in rates:
                 if currency is base:
                     currency.exchange_rate = rate
+                    updated += 1
                     continue
                 if base is not None:
                     try:
@@ -245,8 +247,11 @@ class MarketDataService:
                 # currency; any other base keeps the direct assignment.
                 if base is None or base_code != DEFAULT_CURRENCY_CODE:
                     currency.exchange_rate = rate
+                updated += 1
             self._currency_repo.flush()
-        return len(rates)
+        # A currency whose write failed is not counted: the caller reports it
+        # as failed instead of as refreshed.
+        return updated
 
     def data_status(self, *, only_problems: bool = False) -> DataStatus:
         """Freshness of the data: when the provider last wrote a rate, and per

@@ -27,6 +27,49 @@ def test_transaction_rolls_back_and_reraises_on_error() -> None:
     session.commit.assert_not_called()
 
 
+def test_a_failing_commit_is_rolled_back_and_reraised() -> None:
+    """Regression: the commit ran outside the `try`, so a commit that failed
+    (unique index, serialization failure) left the session un-rolled-back and
+    the service's follow-up lookup raised `PendingRollbackError` (HTTP 500)."""
+    session = MagicMock()
+    session.commit.side_effect = RuntimeError("commit failed")
+
+    with (
+        pytest.raises(RuntimeError, match="commit failed"),
+        SQLRepository(session).transaction(),
+    ):
+        pass
+
+    session.rollback.assert_called_once()
+
+
+def test_recover_on_db_error_rolls_back_and_reraises_a_database_error() -> None:
+    from sqlalchemy.exc import OperationalError
+
+    session = MagicMock()
+
+    with (
+        pytest.raises(OperationalError),
+        SQLRepository(session).recover_on_db_error(),
+    ):
+        raise OperationalError("SELECT", {}, Exception("statement timeout"))
+
+    session.rollback.assert_called_once()
+    session.commit.assert_not_called()
+
+
+def test_recover_on_db_error_leaves_other_errors_and_success_alone() -> None:
+    session = MagicMock()
+
+    with SQLRepository(session).recover_on_db_error():
+        pass
+    with pytest.raises(ValueError), SQLRepository(session).recover_on_db_error():
+        raise ValueError("not a database error")
+
+    session.rollback.assert_not_called()
+    session.commit.assert_not_called()
+
+
 def test_transaction_does_not_swallow_base_exceptions_into_a_commit() -> None:
     session = MagicMock()
 

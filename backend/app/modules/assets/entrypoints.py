@@ -13,19 +13,18 @@ by `POST /assets/refresh-prices`.
 from collections.abc import Sequence
 from contextlib import suppress
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import date
 from decimal import Decimal
 
 from app.core.dependencies import SessionScope, session_scope
 from app.core.errors import BondDataUnavailableError
 from app.modules.assets import wiring as assets_wiring
-from app.modules.assets.constants import SOURCE_BONDS
-from app.modules.assets.repositories.assets import AssetRepository
+from app.modules.assets.models.assets import Asset
+from app.modules.assets.services.assets import AssetService
 from app.modules.assets.wiring import (
     build_asset_service,
     build_bond_data_service,
     build_bond_pricing_service,
-    build_currency_service,
     build_daily_refresh_service,
     build_market_data_service,
 )
@@ -78,45 +77,8 @@ def sync_bond_terms(
     skipped, not an error; a provider outage counts every selected bond as
     failed rather than stopping the run."""
     with scope() as session:
-        assets = build_asset_service(session)
-        bond_data = build_bond_data_service(session)
-        provider = assets_wiring.build_bond_data_provider()
-        selected = (
-            assets.list_assets()
-            if asset_ids is None
-            else assets.list_by_ids(list(asset_ids))
-        )
-        active_bonds = [
-            a for a in selected if a.archived_at is None and a.asset_type == "bond"
-        ]
-        ok = 0
-        for bond_asset in active_bonds:
-            existing = bond_data.find_terms(bond_asset.id)
-            if existing is not None and existing.source == "manual":
-                ok += 1  # already has authoritative terms, nothing to do
-                continue
-            try:
-                terms = provider.fetch_series(bond_asset.ticker)
-            except BondDataUnavailableError:
-                continue
-            if terms is None:
-                continue
-            bond_data.register_series(
-                asset_id=bond_asset.id,
-                bond_symbol=terms.bond_symbol,
-                series_code=terms.series_code,
-                nominal_value=terms.nominal_value,
-                issue_date=terms.issue_date,
-                maturity_date=terms.maturity_date,
-                capitalization=terms.capitalization,
-                first_period_rate=terms.first_period_rate,
-                reference_type=terms.reference_type,
-                margin=terms.margin,
-                redemption_fee=terms.redemption_fee,
-                source=SOURCE_BONDS,
-                fetched_at=datetime.now(UTC),
-            )
-            ok += 1
+        active_bonds = _active_bonds(build_asset_service(session), asset_ids)
+        ok = build_bond_data_service(session).sync_from_provider(active_bonds)
         return RefreshResult(ok=ok, failed=len(active_bonds) - ok)
 
 
@@ -140,18 +102,9 @@ def refresh_bond_prices(
     Each bond contributes to the count only if all steps succeed.
     """
     with scope() as session:
-        assets = build_asset_service(session)
+        active_bonds = _active_bonds(build_asset_service(session), asset_ids)
         bond_pricing = build_bond_pricing_service(session)
         provider = assets_wiring.build_bond_data_provider()
-        selected = (
-            assets.list_assets()
-            if asset_ids is None
-            else assets.list_by_ids(list(asset_ids))
-        )
-        # Filter for active bonds (not archived, asset_type="bond")
-        active_bonds = [
-            a for a in selected if a.archived_at is None and a.asset_type == "bond"
-        ]
         cpi_history: dict[date, Decimal] | None = None
         with suppress(BondDataUnavailableError):
             cpi_history = provider.fetch_cpi_history()  # None on outage
@@ -185,35 +138,18 @@ class SeedBenchmarkAssetsResult:
 def seed_benchmark_assets(
     scope: SessionScope = session_scope,
 ) -> SeedBenchmarkAssetsResult:
-    """Create three benchmark assets (S&P500, Nasdaq-100, WIG20) if they don't
-    exist. Each is created with asset_type="index" and the currency from the
-    market-data provider; only when the provider has no quote does it fall back
-    to the currency named per ticker below. Idempotent: existing assets are
-    left unchanged."""
-    # Ticker, asset class name, fallback currency code (used only if the
-    # provider has no quote for the ticker at seed time).
-    benchmark_specs = [
-        ("^GSPC", "Index", "USD"),  # S&P500
-        ("^NDX", "Index", "USD"),  # Nasdaq-100
-        ("ETFBW20TR.WA", "Index", "PLN"),  # WIG20 proxy, listed on the GPW
-    ]
-    asset_ids = []
+    """Create the benchmark assets (S&P500, Nasdaq-100, WIG20) that do not exist
+    yet, as `asset_type="index"` (`AssetService.seed_benchmarks`). Idempotent."""
     with scope() as session:
-        asset_service = build_asset_service(session)
-        asset_repo = AssetRepository(session)
-        currency_service = build_currency_service(session)
-        with asset_repo.transaction():
-            for ticker, asset_class_name, fallback_currency_code in benchmark_specs:
-                fallback_currency_id = currency_service.get_or_create_by_code(
-                    fallback_currency_code
-                ).id
-                asset = asset_service.get_or_create_by_ticker(
-                    ticker,
-                    asset_class_name=asset_class_name,
-                    fallback_currency_id=fallback_currency_id,
-                )
-                if asset.asset_type != "index":
-                    asset.asset_type = "index"
-                    asset_repo.update(asset)
-                asset_ids.append(asset.id)
+        asset_ids = build_asset_service(session).seed_benchmarks()
     return SeedBenchmarkAssetsResult(asset_ids=asset_ids)
+
+
+def _active_bonds(assets: AssetService, asset_ids: Sequence[int] | None) -> list[Asset]:
+    """The non-archived bond assets among `asset_ids` (every asset when `None`)."""
+    selected = (
+        assets.list_assets()
+        if asset_ids is None
+        else assets.list_by_ids(list(asset_ids))
+    )
+    return [a for a in selected if a.archived_at is None and a.asset_type == "bond"]

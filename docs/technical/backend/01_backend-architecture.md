@@ -1,7 +1,7 @@
 ---
 id: be-architecture
 status: current
-last_reviewed: 2026-10-03
+last_reviewed: 2026-11-28
 type: mixed
 scope: backend/architecture
 applies_to:
@@ -173,7 +173,7 @@ Elementy współdzielone przez wszystkie moduły. **Bez logiki biznesowej.**
 |---|---|
 | `base.py` | `DeclarativeBase`; wszystkie modele ORM z niej dziedziczą |
 | `factory.py` | `SQLConnectionFactory`: cache silników, `sessionmaker` (`expire_on_commit=False`), zależność sesji żądania, `create_session_scope`; schemat Postgresa ustawiany `SET LOCAL search_path` na każdą transakcję (pooler Supabase gubi ustawienia sesyjne) |
-| `repository.py` | `SQLRepository`: baza repozytoriów, `transaction()`, `savepoint()`, `flush()`, `commit()`, `rollback()`, `refresh()` |
+| `repository.py` | `SQLRepository`: baza repozytoriów, `transaction()`, `recover_on_db_error()`, `savepoint()`, `flush()`, `commit()`, `rollback()`, `refresh()` |
 | `models_registry.py` | Import wszystkich modeli dla Alembic `autogenerate` — **każdy nowy model musi być tu zarejestrowany** |
 | `../market_data/yahoo.py` | `YahooFinanceProvider` — adapter portu `core/market_data.py`, jedyny import `yfinance`; wybiera go `assets/wiring.py` |
 
@@ -184,13 +184,15 @@ Elementy współdzielone przez wszystkie moduły. **Bez logiki biznesowej.**
 def transaction(self) -> Generator[None]:
     try:
         yield
+        self.commit()
     except Exception:
         self.rollback()
         raise
-    self.commit()
 ```
 
-Użycie w serwisie: `with self._repo.transaction(): ...`. Repozytorium **nie commituje samo** — metody `create/update/delete` tylko `add`/`flush`.
+Commit jest wewnątrz `try`: nieudany commit (unikalny indeks, błąd serializacji) też jest cofany, więc serwis może po nim odpytać sesję (np. `_raise_if_taken` tłumaczący `IntegrityError` na 409). Użycie w serwisie: `with self._repo.transaction(): ...`. Repozytorium **nie commituje samo** — metody `create/update/delete` tylko `add`/`flush`.
+
+**`SQLRepository.recover_on_db_error()`** — dla odczytów poza `transaction()`, których porażkę serwis toleruje (np. stopa zwrotu na liście portfeli): błąd bazy robi rollback i jest rzucany dalej, żeby przerwana transakcja bazy nie wywróciła kolejnych zapytań tego samego żądania. Niczego nie commituje.
 
 **Cykl życia sesji** ([ADR-0002](../adr/0002-sesja-poza-zadaniem-entrypointy-i-wiring.md)): jeden szkielet dla sesji żądania (`get_db`) i poza żądaniem (`session_scope`): otwiera, robi rollback przy **dowolnym** wyjątku (także `SystemExit`), zawsze zamyka, **nigdy nie commituje**.
 
@@ -391,7 +393,7 @@ Opis powyżej to **cel**. Stan faktyczny kodu na 2026-10-01 i krok planu, który
 |---|---|---|
 | `core/errors.py`, `APIError` z `code` | Wszystkie moduły (`core_data`, `security`, `assets`, `portfolios`): błędy z `code`, brak `HTTPException` poza `dependencies.py`, wyjątki domeny `portfolios` tłumaczone na `BadRequestError` z `code` | — (R-01 domknięty) |
 | `SQLRepository.transaction()` | Wszystkie repozytoria dziedziczą po `SQLRepository`, tylko `add`/`flush`; granica commitu w serwisach | — (R-02 domknięty) |
-| `session_scope`, `provide` | Są (`core/dependencies.py`, `factory.create_session_scope`); `provide` używane przez wszystkie `dependencies.py`. `session_scope` czeka na pierwszy `entrypoints.py` (dziś żaden moduł go nie ma) | — (R-03 domknięty) |
+| `session_scope`, `provide` | Są (`core/dependencies.py`, `factory.create_session_scope`); `provide` używane przez wszystkie `dependencies.py`. `session_scope` używa `assets/entrypoints.py` (odświeżanie cen i kursów, obligacje, seed benchmarków) | — (R-03 domknięty) |
 | `wiring.py` + `dependencies.py` jako adapter | Wszystkie moduły; `dependencies.py` to tylko `get_x = provide(build_x)` (+ `get_current_user` w `security`) | — (R-04…R-07 domknięte) |
 | Struktura podfolderów | Wszystkie moduły zgodne z §5.1; testy w `tests/unit/` i `tests/integration/` | — (R-04…R-07 domknięte) |
 | `portfolios/domain/` | Jest: `PortfolioLedger`, `PortfolioValuator`, enumy, błędy z `code`, `Protocol`y ([`05_portfolios_module.md` §4](./05_portfolios_module.md#4-warstwa-domain)); metryki (`numpy`) w `services/metrics.py` z portem cen — wariant (a) [ADR-0005](../adr/0005-warstwa-domeny.md), ADR wciąż `Proposed` | — (R-08 domknięty; akceptacja ADR — właściciel) |

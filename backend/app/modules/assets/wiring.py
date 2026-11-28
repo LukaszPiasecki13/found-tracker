@@ -74,19 +74,24 @@ def build_daily_refresh_service(session: Session) -> DailyRefreshService:
 
 
 def build_bond_data_provider() -> BondDataProvider:
-    """Build bond data provider (currently placeholder implementation)."""
+    """The bond-data adapter (`portfel-dane` feed). Tests replace this function
+    to stay off the network; it is looked up at call time."""
     return BondDataProviderImpl()
 
 
 def build_bond_data_service(session: Session) -> BondDataService:
     """Build service for managing bond series parameters."""
-    return BondDataService(BondTermsRepository(session))
+    return BondDataService(
+        BondTermsRepository(session),
+        AssetRepository(session),
+        build_bond_data_provider(),
+    )
 
 
 def build_bond_pricing_service(session: Session) -> BondPricingService:
     """Build service for calculating and storing synthetic bond prices."""
     return BondPricingService(
         build_bond_data_service(session),
+        build_price_service(session),
         PriceRepository(session),
-        AssetRepository(session),
     )

@@ -125,7 +125,12 @@ def _parse_bond_entry(entry: str) -> BondTerms | None:
     term_months = _TERM_MONTHS.get(symbol)
     if term_months is None:
         return None
-    maturity_date = _series_maturity_date(series_code)
+    try:
+        maturity_date = _series_maturity_date(series_code)
+    except ValueError as exc:  # non-digit month/year, or month outside 1..12
+        raise BondDataUnavailableError(
+            f"Malformed series code {series_code!r} in portfel-dane data"
+        ) from exc
     issue_date = maturity_date - relativedelta(months=term_months)
     rate = _parse_scaled(entry[7:11], "100")
     margin = _parse_scaled(entry[11:15], "100")
@@ -152,6 +157,7 @@ class BondDataProviderImpl:
         """Bond terms for series code `symbol` (e.g. "EDO1036"), or `None` if
         the feed has no such series. Raises `BondDataUnavailableError` if the
         feed cannot be fetched or is not in the expected format."""
+        code = symbol.strip().upper()
         body = _fetch_text("obligacje.txt").strip()
         if not body.startswith("B"):
             raise BondDataUnavailableError(
@@ -159,7 +165,7 @@ class BondDataProviderImpl:
             )
         for raw_entry in body[1:].split(";"):
             entry = raw_entry.strip()
-            if len(entry) >= 7 and entry[:7] == symbol:
+            if len(entry) >= 7 and entry[:7] == code:
                 return _parse_bond_entry(entry)
         return None
 
@@ -172,7 +178,7 @@ class BondDataProviderImpl:
         body = _fetch_text("stopa_ref_teraz.txt").strip()
         if not body.startswith("R") or len(body) != 13:
             raise BondDataUnavailableError(
-                f"Unexpected stopa_ref_teraz.txt format: {body!r}"
+                f"Unexpected stopa_ref_teraz.txt format: {body[:40]!r}"
             )
         return _parse_scaled(body[1:5], "100")
 
@@ -193,8 +199,13 @@ class BondDataProviderImpl:
         `BondDataUnavailableError` on fetch/parse failure."""
         body = _fetch_text("cpi.txt").strip()
         if not body.startswith("S") or len(body) < 7:
-            raise BondDataUnavailableError(f"Unexpected cpi.txt format: {body!r}")
-        start_month = date(int(body[1:5]), int(body[5:7]), 1)
+            raise BondDataUnavailableError(f"Unexpected cpi.txt format: {body[:40]!r}")
+        try:
+            start_month = date(int(body[1:5]), int(body[5:7]), 1)
+        except ValueError as exc:
+            raise BondDataUnavailableError(
+                f"Malformed start month {body[1:7]!r} in cpi.txt"
+            ) from exc
         digits = body[7:]
         history: dict[date, Decimal] = {}
         for i in range(0, len(digits) - 3, 4):

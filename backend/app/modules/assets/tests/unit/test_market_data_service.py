@@ -1,10 +1,12 @@
 import logging
+from contextlib import nullcontext
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from sqlalchemy.exc import OperationalError
 
 from app.core.market_data import MarketDataUnavailableError
 from app.modules.assets.exceptions import AssetNotFoundOnProviderError
@@ -330,6 +332,29 @@ def test_refresh_currency_rates_records_history_best_effort_per_currency(
     assert gbp.exchange_rate == Decimal("1.2")
     assert xxx.exchange_rate == Decimal("5")
     assert ("fx", "USD", "USD") not in provider.calls
+    session.commit.assert_called_once()
+
+
+def test_refresh_currency_rates_does_not_count_a_failed_write(
+    service: MarketDataService,
+    currency_repo: MagicMock,
+    provider: FakeMarketDataProvider,
+    fx_rates: MagicMock,
+    session: MagicMock,
+) -> None:
+    """Regression: a rate whose write failed was still counted as refreshed, so
+    `refresh_fx_rates` reported it as `ok` instead of `failed`."""
+    currency_repo.savepoint.side_effect = nullcontext
+    usd = SimpleNamespace(code="USD", exchange_rate=Decimal("1"))
+    eur = SimpleNamespace(code="EUR", exchange_rate=Decimal("1"))
+    gbp = SimpleNamespace(code="GBP", exchange_rate=Decimal("1"))
+    currency_repo.list_all.return_value = [usd, eur, gbp]
+    provider.rates[("EUR", "USD")] = Decimal("1.08")
+    provider.rates[("GBP", "USD")] = Decimal("1.27")
+    fx_rates.record_rate.side_effect = [None, OperationalError("stmt", {}, None)]
+
+    assert service.refresh_currency_rates() == 2  # USD itself and EUR
+
     session.commit.assert_called_once()
 
 

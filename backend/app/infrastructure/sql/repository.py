@@ -3,6 +3,7 @@
 from collections.abc import Generator
 from contextlib import contextmanager
 
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 
@@ -21,14 +22,29 @@ class SQLRepository:
         """Commit the enclosed unit of work, rolling back on any exception.
 
         Replaces the try/except/rollback/raise block that every write path
-        would otherwise repeat verbatim.
+        would otherwise repeat verbatim. A failing commit (a unique index hit at
+        flush, a serialization failure) is rolled back too, so the session is
+        usable again for the caller's follow-up reads (`_raise_if_taken`).
         """
         try:
             yield
+            self.commit()
         except Exception:
             self.rollback()
             raise
-        self.commit()
+
+    @contextmanager
+    def recover_on_db_error(self) -> Generator[None]:
+        """For reads outside `transaction()` whose failure the caller tolerates:
+        a failed statement (a statement timeout, a lock) leaves the database
+        transaction aborted, and every later query of the session would fail
+        with it. Roll back on a database error, then re-raise it. Commits
+        nothing."""
+        try:
+            yield
+        except SQLAlchemyError:
+            self.rollback()
+            raise
 
     @contextmanager
     def savepoint(self) -> Generator[None]:

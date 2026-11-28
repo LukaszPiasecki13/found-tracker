@@ -43,6 +43,16 @@ LOCAL_SEARCH_LIMIT = 10
 # `POST /assets/refresh-prices` accepts 1..this many asset ids.
 MAX_REFRESH_ASSETS = 50
 
+# Benchmark indices (ADR-0023): ticker, asset class name, and the currency used
+# only when the provider has no quote for the ticker at seed time.
+BENCHMARK_ASSET_CLASS = "Index"
+BENCHMARK_ASSETS: tuple[tuple[str, str], ...] = (
+    ("^GSPC", "USD"),  # S&P500
+    ("^NDX", "USD"),  # Nasdaq-100
+    ("ETFBW20TR.WA", "PLN"),  # WIG20 proxy, listed on the GPW
+)
+INDEX_ASSET_TYPE = "index"
+
 # Per client IP (see `core/rate_limit.py`): endpoints that reach the market-data
 # providers or grow the shared catalogue, open to every signed-up user.
 PROVIDER_SEARCH_RATE_LIMIT = "30/minute"
