@@ -1,4 +1,5 @@
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -90,12 +91,26 @@ def test_delete_flushes_so_reference_violations_surface_inside_the_transaction(
     repository_class: type,
 ) -> None:
     session = MagicMock()
-    entity = object()
+    entity = SimpleNamespace(id=7)
 
     repository_class(session).delete(entity)
 
     session.delete.assert_called_once_with(entity)
     session.flush.assert_called_once()
+    session.commit.assert_not_called()
+
+
+def test_asset_delete_removes_its_bond_terms_in_the_same_unit_of_work() -> None:
+    """Bond series terms are a 1:1 extension of the asset: they used to block
+    the delete with a misleading `ASSET_HAS_HISTORY` (no cascade on the FK)."""
+    session = MagicMock()
+
+    AssetRepository(session).delete(SimpleNamespace(id=7))
+
+    statement = session.execute.call_args.args[0]
+    compiled = statement.compile()
+    assert str(compiled).startswith("DELETE FROM assets_bond_terms")
+    assert compiled.params == {"asset_id_1": 7}
     session.commit.assert_not_called()
 
 

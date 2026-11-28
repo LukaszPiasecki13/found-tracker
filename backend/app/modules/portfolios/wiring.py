@@ -46,7 +46,10 @@ def build_daily_snapshot_builder() -> DailySnapshotBuilder:
 
 
 def build_fx_map_builder(session: Session) -> FxMapBuilder:
-    return FxMapBuilder(assets_wiring.build_currency_service(session))
+    return FxMapBuilder(
+        assets_wiring.build_currency_service(session),
+        assets_wiring.build_fx_rate_service(session),
+    )
 
 
 def build_fx_rate_service(session: Session) -> FxRateService:

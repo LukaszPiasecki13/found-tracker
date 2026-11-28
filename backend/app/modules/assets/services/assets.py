@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.entities import apply_changes
 from app.core.market_data import MarketDataUnavailableError, Quote
+from app.core.utils import utc_today
 from app.modules.assets.constants import (
     BENCHMARK_ASSET_CLASS,
     BENCHMARK_ASSETS,
@@ -66,7 +67,7 @@ class AssetService:
         currencies: CurrencyService,
         market_data: MarketDataService,
         prices: PriceService,
-        today: Callable[[], date] = date.today,
+        today: Callable[[], date] = utc_today,
     ) -> None:
         self._repo = repository
         self._asset_classes = asset_classes

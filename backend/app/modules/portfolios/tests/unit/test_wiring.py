@@ -74,7 +74,8 @@ def test_import_service_is_assembled_with_the_parser_registry() -> None:
     assert isinstance(imports._operations, OperationService)
     assert isinstance(imports._assets, AssetService)
     assert isinstance(imports._portfolios, PortfolioService)
-    assert [parser.parser_id for parser in imports._parsers] == ["xtb", "bos"]
+    parsers = imports._preparer._parsers
+    assert [parser.parser_id for parser in parsers] == ["xtb", "bos"]
     assert [p.parser_id for p in wiring.build_import_parsers()] == ["xtb", "bos"]
 
 

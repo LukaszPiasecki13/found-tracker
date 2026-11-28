@@ -52,6 +52,12 @@ BENCHMARK_ASSETS: tuple[tuple[str, str], ...] = (
     ("ETFBW20TR.WA", "PLN"),  # WIG20 proxy, listed on the GPW
 )
 INDEX_ASSET_TYPE = "index"
+# The name a chart request uses for each benchmark -> its ticker.
+BENCHMARK_KEYS: dict[str, str] = {
+    "sp500": "^GSPC",
+    "nasdaq": "^NDX",
+    "wig20": "ETFBW20TR.WA",
+}
 
 # Per client IP (see `core/rate_limit.py`): endpoints that reach the market-data
 # providers or grow the shared catalogue, open to every signed-up user.

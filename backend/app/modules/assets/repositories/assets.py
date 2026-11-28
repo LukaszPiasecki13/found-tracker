@@ -2,11 +2,13 @@
 
 from decimal import Decimal
 
+from sqlalchemy import delete as sql_delete
 from sqlalchemy import or_, select
 
 from app.infrastructure.sql.repository import SQLRepository
 from app.modules.assets.exceptions import AssetNotFoundError
 from app.modules.assets.models.assets import Asset
+from app.modules.assets.models.bond_terms import BondTerms
 
 
 class AssetRepository(SQLRepository):
@@ -116,6 +118,12 @@ class AssetRepository(SQLRepository):
         return self.persist(asset)
 
     def delete(self, asset: Asset) -> None:
-        """Delete asset; a still-referenced asset fails here (IntegrityError)."""
+        """Delete the asset with its bond series terms (a 1:1 extension of the
+        asset, not history). An asset still referenced by history - operations,
+        positions, prices - fails here (IntegrityError), and the caller's
+        rollback restores the terms too."""
+        self.session.execute(
+            sql_delete(BondTerms).where(BondTerms.asset_id == asset.id)
+        )
         self.session.delete(asset)
         self.flush()

@@ -20,6 +20,7 @@ from decimal import Decimal
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.market_data import MarketDataProvider, MarketDataUnavailableError, Quote
+from app.core.utils import utc_today
 from app.modules.assets.constants import (
     DEFAULT_CURRENCY_CODE,
     DEFAULT_QUOTE_TYPE,
@@ -67,7 +68,7 @@ class MarketDataService:
         provider: MarketDataProvider,
         prices: PriceService,
         fx_rates: FxRateService,
-        today: Callable[[], date] = date.today,
+        today: Callable[[], date] = utc_today,
     ) -> None:
         self._asset_repo = asset_repo
         self._currency_repo = currency_repo

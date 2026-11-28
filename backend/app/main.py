@@ -12,9 +12,8 @@ from app.core.health import router as health_router
 from app.core.logging import configure_logging
 from app.core.rate_limit import register_rate_limiting
 from app.modules.assets.api import router as assets_router
-from app.modules.core_data.api import users_router as core_data_router
 from app.modules.portfolios.api import router as portfolios_router
-from app.modules.security.api import auth_router
+from app.modules.security.api import auth_router, users_router
 
 settings = get_settings()
 configure_logging(level=settings.log_level, json_output=settings.log_json)
@@ -53,7 +52,7 @@ register_rate_limiting(app)
 
 app.include_router(health_router)
 app.include_router(auth_router)
-app.include_router(core_data_router)
+app.include_router(users_router)
 app.include_router(assets_router)
 app.include_router(portfolios_router)
 

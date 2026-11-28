@@ -25,7 +25,8 @@ from app.modules.portfolios.exceptions import (
     UnsupportedIntervalError,
 )
 from app.modules.portfolios.schemas.metrics import PortfolioVectorsQuery
-from app.modules.portfolios.services.metrics import MetricsService, VectorCalculator
+from app.modules.portfolios.services.metrics import MetricsService
+from app.modules.portfolios.services.vectors import VectorCalculator
 
 D = Decimal
 _ids = count(1)

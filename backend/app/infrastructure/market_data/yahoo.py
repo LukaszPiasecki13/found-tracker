@@ -7,6 +7,7 @@ from typing import Any
 import yfinance as yf
 
 from app.core.market_data import MarketDataUnavailableError, Quote
+from app.core.utils import utc_today
 
 
 def _to_decimal(value: object) -> Decimal | None:
@@ -80,7 +81,7 @@ class YahooFinanceProvider:
             # dropped below.
             frame = handle.history(
                 start=start,
-                end=max(end, date.today() + timedelta(days=1)),
+                end=max(end, utc_today() + timedelta(days=1)),
                 interval="1d",
                 auto_adjust=False,
                 actions=True,

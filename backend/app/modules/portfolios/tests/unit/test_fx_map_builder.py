@@ -1,5 +1,6 @@
 """`FxMapBuilder` - cross rates between currencies, from the stored
-"USD per one unit" rates of `assets` (E0.1)."""
+"USD per one unit" rates of `assets` (E0.1); whether a currency has a rate at
+all comes from the rate history (`quoted_currency_ids`), not from its value."""
 
 from decimal import Decimal
 from types import SimpleNamespace
@@ -29,8 +30,16 @@ def currencies() -> MagicMock:
 
 
 @pytest.fixture
-def builder(currencies: MagicMock) -> FxMapBuilder:
-    return FxMapBuilder(currencies)
+def history() -> MagicMock:
+    """`assets.FxRateService`: USD, EUR and PLN have stored rates; GBP never."""
+    service = MagicMock()
+    service.quoted_currency_ids.return_value = {USD, EUR, PLN}
+    return service
+
+
+@pytest.fixture
+def builder(currencies: MagicMock, history: MagicMock) -> FxMapBuilder:
+    return FxMapBuilder(currencies, history)
 
 
 def test_builds_cross_rates_for_a_pln_base(builder: FxMapBuilder) -> None:
@@ -68,43 +77,50 @@ def test_a_currency_is_never_paired_with_itself(builder: FxMapBuilder) -> None:
 
 
 def test_a_currency_still_at_the_default_rate_has_no_rate(
-    currencies: MagicMock,
+    currencies: MagicMock, history: MagicMock
 ) -> None:
     currencies.list_currencies.return_value.append(_currency(GBP, "GBP", "1"))
 
-    rates = FxMapBuilder(currencies).build([PLN, GBP])
+    rates = FxMapBuilder(currencies, history).build([PLN, GBP])
 
     assert all(GBP not in pair for pair in rates)
 
 
-def test_usd_counts_as_having_a_rate_even_at_one(currencies: MagicMock) -> None:
-    rates = FxMapBuilder(currencies).build([PLN])
+def test_usd_counts_as_having_a_rate_even_at_one(
+    currencies: MagicMock, history: MagicMock
+) -> None:
+    rates = FxMapBuilder(currencies, history).build([PLN])
 
     assert rates[(USD, PLN)] == D("4")
 
 
-def test_usd_is_always_one_whatever_its_stored_rate(currencies: MagicMock) -> None:
+def test_usd_is_always_one_whatever_its_stored_rate(
+    currencies: MagicMock, history: MagicMock
+) -> None:
     currencies.list_currencies.return_value[0] = _currency(USD, "USD", "7")
 
-    rates = FxMapBuilder(currencies).build([PLN])
+    rates = FxMapBuilder(currencies, history).build([PLN])
 
     assert rates[(USD, PLN)] == D("4")
 
 
-def test_a_base_without_a_rate_gets_no_rates(currencies: MagicMock) -> None:
+def test_a_base_without_a_rate_gets_no_rates(
+    currencies: MagicMock, history: MagicMock
+) -> None:
     currencies.list_currencies.return_value.append(_currency(GBP, "GBP", "1"))
 
-    rates = FxMapBuilder(currencies).build([GBP])
+    rates = FxMapBuilder(currencies, history).build([GBP])
 
     assert rates == {}
 
 
 def test_a_zero_rate_is_skipped_without_dividing_by_zero(
-    currencies: MagicMock,
+    currencies: MagicMock, history: MagicMock
 ) -> None:
     currencies.list_currencies.return_value.append(_currency(GBP, "GBP", "0"))
+    history.quoted_currency_ids.return_value = {USD, EUR, PLN, GBP}
 
-    rates = FxMapBuilder(currencies).build([PLN, GBP])
+    rates = FxMapBuilder(currencies, history).build([PLN, GBP])
 
     assert all(GBP not in pair for pair in rates)
 
@@ -119,3 +135,26 @@ def test_currencies_are_read_once_per_build(
 
 def test_no_requested_base_gives_an_empty_map(builder: FxMapBuilder) -> None:
     assert builder.build([]) == {}
+
+
+def test_a_quoted_rate_of_exactly_one_is_a_rate(
+    currencies: MagicMock, history: MagicMock
+) -> None:
+    """Regression: the old guess "1 means no quote" refused a currency whose
+    stored rate really was 1; the history decides now."""
+    currencies.list_currencies.return_value.append(_currency(GBP, "GBP", "1"))
+    history.quoted_currency_ids.return_value = {USD, EUR, PLN, GBP}
+
+    rates = FxMapBuilder(currencies, history).build([PLN])
+
+    assert rates[(GBP, PLN)] == D("4")
+
+
+def test_a_cached_rate_without_history_is_not_a_rate(
+    currencies: MagicMock, history: MagicMock
+) -> None:
+    history.quoted_currency_ids.return_value = {USD, PLN}
+
+    rates = FxMapBuilder(currencies, history).build([PLN])
+
+    assert rates == {(USD, PLN): D("4")}

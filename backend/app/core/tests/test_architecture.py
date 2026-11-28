@@ -592,13 +592,20 @@ def test_commit_and_rollback_stay_in_the_transaction_boundary() -> None:
 
 # --- No cycles between modules (01_backend-architecture.md §2.4) ---
 
-# `wiring.py` tolerates a cycle (a module import), and the HTTP adapter files
-# (`api/`, `dependencies.py`) are left out: `core_data/api` still imports
-# `security.dependencies.get_current_user` while `security` depends on
-# `core_data` - a known HTTP-level cycle, to be removed by moving the user
-# endpoints (`/auth/register`, `/auth/me`) into `security/api`.
+# Only `wiring.py` is left out: it tolerates a cycle by design (a module import,
+# §2.4). The HTTP layer is checked too - the account endpoints live in
+# `security/api`, so `core_data` never reaches back into `security`.
 _CYCLE_CHECKED_LAYERS = frozenset(
-    {"services", "repositories", "models", "schemas", "domain"}
+    {
+        "services",
+        "repositories",
+        "models",
+        "schemas",
+        "domain",
+        "api",
+        "dependencies.py",
+        "entrypoints.py",
+    }
 )
 _MODULE_IMPORT_RE = re.compile(r"^app\.modules\.([^.]+)(\.|$)")
 

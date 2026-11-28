@@ -31,14 +31,14 @@ from app.modules.portfolios.schemas.metrics import (
     AccountVectorsQuery,
     PortfolioVectorsResponse,
 )
-from app.modules.portfolios.services.metrics import (
-    Vector,
-    VectorCalculator,
+from app.modules.portfolios.services.performance import drawdown, twr_index, xirr
+from app.modules.portfolios.services.series import Vector
+from app.modules.portfolios.services.vector_requests import (
     as_json_value,
     requested_vectors,
     validated_range,
 )
-from app.modules.portfolios.services.performance import drawdown, twr_index, xirr
+from app.modules.portfolios.services.vectors import VectorCalculator
 
 ACCOUNT_FALLBACK_CURRENCY = "PLN"
 # The account's vectors: every portfolio vector except the per-ticker `assets`

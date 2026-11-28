@@ -24,17 +24,12 @@ E-mail jest normalizowany (`strip().lower()`) przed zapisem i wyszukiwaniem. Has
 
 ## 2. Endpointy
 
-| Metoda i ścieżka | Opis | Autoryzacja |
-|---|---|---|
-| `POST /auth/register` (także `/auth/register/`) | Rejestracja konta | brak |
-| `GET /auth/me` (także `/auth/users/me/`) | Bieżący użytkownik | token dostępu |
-
-Prefiks `/auth` jest historyczny (kompatybilność z frontendem); logowanie leży w [`security`](./03_security_module.md).
+Moduł nie ma własnego `api/`. Endpointy konta (`POST /auth/register`, `GET /auth/me`) leżą w [`security`](./03_security_module.md#1-endpointy) i wołają `UserService` tego modułu — tak `core_data` nie zależy od `security` (brak cyklu modułów).
 
 ## 3. Reguły biznesowe
 
 - E-mail unikalny (konflikt → `ConflictError`, HTTP 409, `code=EMAIL_ALREADY_REGISTERED`); porównanie po normalizacji (`strip().lower()`), sprawdzenie i zapis w jednym `transaction()`; wyścig dwóch rejestracji tego samego e-maila (unikalny indeks) daje ten sam 409, nie 500.
-- Hasło hashuje `security` (`hash_password`, funkcja z `security/services/password.py`). `core_data` importuje ją bezpośrednio; `security` zależy od `core_data` przez `UserService` — to cykl importów modułów (`core_data.services` → `security.services.password` → …, `security.services.auth` → `core_data.services`), tolerowany dzięki pustemu `security/services/__init__.py`; szczegóły w [`03_security_module.md` §4](./03_security_module.md#4-układ).
+- Hasło hashuje `core/passwords.py` (`hash_password`, `validate_password_length`), współdzielone z `security`; `core_data` nie importuje `security`.
 - Serwis wystawia dla innych modułów: `find_by_id`, `find_by_email` (zwracają `None`), `register`. Repozytorium: `find_by_id`, `get_by_id` (`USER_NOT_FOUND`), `find_by_email`, `create` (tylko `add` + `flush`).
 - Schemat żądania `UserCreateRequest` ma `extra="forbid"`; odpowiedź `UserResponse` nie zawiera `password_hash`.
 
@@ -42,7 +37,6 @@ Prefiks `/auth` jest historyczny (kompatybilność z frontendem); logowanie leż
 
 ```text
 core_data/
-├─ api/users.py
 ├─ services/users.py
 ├─ repositories/users.py
 ├─ schemas/users.py

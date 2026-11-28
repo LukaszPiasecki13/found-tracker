@@ -13,6 +13,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
+from app.core.utils import utc_today
 from app.modules.assets.constants import (
     DEFAULT_CURRENCY_CODE,
     KNOWN_PROVIDER_SOURCES,
@@ -65,7 +66,7 @@ class FxRateService:
         self,
         fx_repository: FxRateRepository,
         currency_repository: CurrencyRepository,
-        today: Callable[[], date] = date.today,
+        today: Callable[[], date] = utc_today,
     ) -> None:
         self._rates = fx_repository
         self._currencies = currency_repository
@@ -136,6 +137,16 @@ class FxRateService:
 
     def last_provider_fetch(self) -> datetime | None:
         return self._rates.last_fetched_at()
+
+    def quoted_currency_ids(self) -> set[int]:
+        """The currencies whose cached `exchange_rate` is a real quote: the
+        system currency itself and every currency with a stored rate to it (the
+        history, not the cached value, says whether a rate exists - a stored
+        rate of exactly 1 is a quote, the column default is not)."""
+        base = self._currencies.find_by_code(DEFAULT_CURRENCY_CODE)
+        if base is None:
+            return set()
+        return {base.id} | self._rates.currency_ids_quoted_against(base.id)
 
     # --- Writes (own transaction) ---
 

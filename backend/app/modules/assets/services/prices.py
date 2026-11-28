@@ -8,6 +8,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Literal
 
+from app.core.utils import utc_today
 from app.modules.assets.constants import (
     KNOWN_PROVIDER_SOURCES,
     SOURCE_MANUAL,
@@ -78,7 +79,7 @@ class PriceService:
         self,
         price_repository: PriceRepository,
         asset_repository: AssetRepository,
-        today: Callable[[], date] = date.today,
+        today: Callable[[], date] = utc_today,
     ) -> None:
         self._prices = price_repository
         self._assets = asset_repository

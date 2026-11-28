@@ -23,6 +23,7 @@ from decimal import Decimal
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.market_data import MarketDataUnavailableError
+from app.core.utils import utc_today
 from app.modules.assets.models import Asset
 from app.modules.assets.services.market_data import MarketDataService
 from app.modules.assets.services.prices import PriceService
@@ -52,10 +53,6 @@ _ONE_DAY = timedelta(days=1)
 # `PriceService.series` caps one forward-filled series; a cold build of a very old
 # portfolio is cut into windows of this many days.
 _WINDOW_DAYS = 3000
-
-
-def _utc_today() -> date:
-    return datetime.now(UTC).date()
 
 
 def operation_day(moment: datetime) -> date:
@@ -96,7 +93,7 @@ class SnapshotService:
         price_service: PriceService,
         market_data: MarketDataService,
         builder: DailySnapshotBuilder,
-        today: Callable[[], date] = _utc_today,
+        today: Callable[[], date] = utc_today,
     ) -> None:
         self._portfolios = portfolio_repo
         self._daily = daily_repo

@@ -368,3 +368,24 @@ def test_record_manual_rate_to_base_without_a_system_currency_is_a_noop(
     service.record_manual_rate_to_base(EUR, Decimal("1.1"))
 
     fx_repo.upsert.assert_not_called()
+
+
+# --- quoted_currency_ids: whether a cached rate is a real quote ---
+
+
+def test_quoted_currency_ids_are_the_base_and_the_currencies_with_a_stored_rate(
+    service: FxRateService, fx_repo: MagicMock
+) -> None:
+    fx_repo.currency_ids_quoted_against.return_value = {PLN.id}
+
+    assert service.quoted_currency_ids() == {USD.id, PLN.id}
+    fx_repo.currency_ids_quoted_against.assert_called_once_with(USD.id)
+
+
+def test_without_the_system_currency_nothing_is_quoted(
+    service: FxRateService, currency_repo: MagicMock, fx_repo: MagicMock
+) -> None:
+    currency_repo.find_by_code.side_effect = lambda code: None
+
+    assert service.quoted_currency_ids() == set()
+    fx_repo.currency_ids_quoted_against.assert_not_called()

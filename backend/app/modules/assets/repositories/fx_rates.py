@@ -93,6 +93,16 @@ class FxRateRepository(SQLRepository):
         )
         return list(self.session.execute(stmt).scalars())
 
+    def currency_ids_quoted_against(self, base_id: int) -> set[int]:
+        """Currencies with at least one stored rate to or from `base_id`, in
+        either direction (an inverse rate quotes the currency too)."""
+        direct = select(FxRate.from_currency_id).where(FxRate.to_currency_id == base_id)
+        inverse = select(FxRate.to_currency_id).where(
+            FxRate.from_currency_id == base_id
+        )
+        rows = self.session.execute(direct.union(inverse)).scalars()
+        return set(rows)
+
     def last_fetched_at(self) -> datetime | None:
         """When any provider last wrote a rate."""
         stmt = select(func.max(FxRate.fetched_at)).where(FxRate.source != SOURCE_MANUAL)

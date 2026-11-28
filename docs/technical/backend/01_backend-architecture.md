@@ -159,6 +159,7 @@ Elementy współdzielone przez wszystkie moduły. **Bez logiki biznesowej.**
 
 | Plik | Odpowiedzialność |
 |---|---|
+| `utils.py` | `utc_today()` — jedyne „dzisiaj” aplikacji (dzień UTC): odświeżanie cen i kursów, dni Operacji, snapshoty, klucz zadania dziennego |
 | `config.py` | Ustawienia z zmiennych środowiskowych (`pydantic-settings`): aplikacja, baza, JWT, CORS; `extra="ignore"`; w `staging`/`production` walidacja (`secret_key` ≥ 32 znaki, jawne `cors_origins` bez `*`) |
 | `dependencies.py` | Silnik i `sessionmaker`; `get_db` (sesja żądania), `session_scope` + typ `SessionScope` (poza żądaniem), `provide` (builder z `wiring.py` jako zależność FastAPI). Nie importuje żadnego modułu |
 | `errors.py` | Hierarchia wyjątków `APIError` z `code` i globalne handlery (§7) |
@@ -190,9 +191,7 @@ def transaction(self) -> Generator[None]:
         raise
 ```
 
-Commit jest wewnątrz `try`: nieudany commit (unikalny indeks, błąd serializacji) też jest cofany, więc serwis może po nim odpytać sesję (np. `_raise_if_taken` tłumaczący `IntegrityError` na 409). Użycie w serwisie: `with self._repo.transaction(): ...`. Repozytorium **nie commituje samo** — metody `create/update/delete` tylko `add`/`flush`.
-
-**`SQLRepository.recover_on_db_error()`** — dla odczytów poza `transaction()`, których porażkę serwis toleruje (np. stopa zwrotu na liście portfeli): błąd bazy robi rollback i jest rzucany dalej, żeby przerwana transakcja bazy nie wywróciła kolejnych zapytań tego samego żądania. Niczego nie commituje.
+Nieudany commit też jest cofany, więc serwis może po nim odpytać sesję (np. `_raise_if_taken`: `IntegrityError` → 409). Repozytorium **nie commituje samo** — `create/update/delete` tylko `add`/`flush`. **`recover_on_db_error()`** — dla odczytów poza `transaction()`, których porażkę serwis toleruje (np. stopa zwrotu na liście portfeli): błąd bazy robi rollback i jest rzucany dalej, by przerwana transakcja nie wywróciła kolejnych zapytań żądania.
 
 **Cykl życia sesji** ([ADR-0002](../adr/0002-sesja-poza-zadaniem-entrypointy-i-wiring.md)): jeden szkielet dla sesji żądania (`get_db`) i poza żądaniem (`session_scope`): otwiera, robi rollback przy **dowolnym** wyjątku (także `SystemExit`), zawsze zamyka, **nigdy nie commituje**.
 
@@ -396,6 +395,6 @@ Opis powyżej to **cel**. Stan faktyczny kodu na 2026-10-01 i krok planu, który
 | `session_scope`, `provide` | Są (`core/dependencies.py`, `factory.create_session_scope`); `provide` używane przez wszystkie `dependencies.py`. `session_scope` używa `assets/entrypoints.py` (odświeżanie cen i kursów, obligacje, seed benchmarków) | — (R-03 domknięty) |
 | `wiring.py` + `dependencies.py` jako adapter | Wszystkie moduły; `dependencies.py` to tylko `get_x = provide(build_x)` (+ `get_current_user` w `security`) | — (R-04…R-07 domknięte) |
 | Struktura podfolderów | Wszystkie moduły zgodne z §5.1; testy w `tests/unit/` i `tests/integration/` | — (R-04…R-07 domknięte) |
-| `portfolios/domain/` | Jest: `PortfolioLedger`, `PortfolioValuator`, enumy, błędy z `code`, `Protocol`y ([`05_portfolios_module.md` §4](./05_portfolios_module.md#4-warstwa-domain)); metryki (`numpy`) w `services/metrics.py` z portem cen — wariant (a) [ADR-0005](../adr/0005-warstwa-domeny.md), ADR wciąż `Proposed` | — (R-08 domknięty; akceptacja ADR — właściciel) |
+| `portfolios/domain/` | Jest: `PortfolioLedger`, `PortfolioValuator`, enumy, błędy z `code`, `Protocol`y ([`05_portfolios_module.md` §4](./05_portfolios_module.md#4-warstwa-domain)); metryki (`numpy`) w `services/vectors.py` z portem cen — wariant (a) [ADR-0005](../adr/0005-warstwa-domeny.md), ADR wciąż `Proposed` | — (R-08 domknięty; akceptacja ADR — właściciel) |
 | Test architektury | `core/tests/test_architecture.py`: R1, R4, R5, R8, zakaz otwierania sesji poza `core/`/`infrastructure/`/`entrypoints.py`, API bez repozytoriów i modeli (poza `User`), brak `HTTPException` poza `dependencies.py`, brak importów Django/`backend-old/`, `yfinance` tylko w `infrastructure/`; czystość `domain/` w teście modułu `portfolios`. Lista legacy pusta. **Brak:** ogólnego testu czystości `domain/` dla przyszłych modułów | R-09 (część) |
 | `mypy` | `mypy==2.3.0` w `requirements.txt`; konfiguracja `strict` wg waterworks w `pyproject.toml`; `mypy app` bez błędów | R-10 (domknięty) |

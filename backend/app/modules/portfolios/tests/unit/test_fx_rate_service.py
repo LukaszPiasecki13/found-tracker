@@ -17,6 +17,14 @@ def _currency(currency_id: int, code: str, rate: str) -> SimpleNamespace:
     return SimpleNamespace(id=currency_id, code=code, exchange_rate=D(rate))
 
 
+def _history() -> MagicMock:
+    """`assets.FxRateService`: USD, EUR and PLN have stored rates; GBP was
+    never quoted."""
+    history = MagicMock()
+    history.quoted_currency_ids.return_value = {1, 2, 3}
+    return history
+
+
 @pytest.fixture
 def service() -> FxRateService:
     currencies = MagicMock()
@@ -26,7 +34,7 @@ def service() -> FxRateService:
         _currency(3, "PLN", "0.25"),
         _currency(4, "GBP", "1"),
     ]
-    return FxRateService(currencies, FxMapBuilder(currencies))
+    return FxRateService(currencies, FxMapBuilder(currencies, _history()))
 
 
 def test_a_cross_rate_is_composed_from_the_two_stored_rates(
@@ -105,6 +113,6 @@ def test_a_quote_reads_the_currencies_once() -> None:
         _currency(3, "PLN", "0.25"),
     ]
 
-    FxRateService(currencies, FxMapBuilder(currencies)).quote("EUR", "PLN")
+    FxRateService(currencies, FxMapBuilder(currencies, _history())).quote("EUR", "PLN")
 
     currencies.list_currencies.assert_called_once_with()

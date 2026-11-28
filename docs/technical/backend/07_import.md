@@ -1,13 +1,14 @@
 ---
 id: be-import
 status: current
-last_reviewed: 2026-10-04
+last_reviewed: 2026-11-28
 type: mixed
 scope: backend/import
 applies_to:
   - backend/app/core/import_parser.py
   - backend/app/infrastructure/import_parsers/**
   - backend/app/modules/portfolios/services/imports.py
+  - backend/app/modules/portfolios/services/import_preparation.py
   - backend/app/modules/portfolios/services/import_mapping.py
   - backend/app/modules/portfolios/api/imports.py
   - backend/app/modules/portfolios/repositories/imports.py
@@ -27,11 +28,14 @@ core/import_parser.py            port: ImportParser (Protocol), ParsedRow, Parse
 infrastructure/import_parsers/   adaptery (jedyne miejsce z openpyxl): XtbParser
 portfolios/wiring.py             rejestr: build_import_parsers() -> (XtbParser(), ...)
 portfolios/services/imports.py   ImportService — nie zna żadnego formatu pliku
+portfolios/services/import_preparation.py
+                                 ImportPreparer — wybór parsera, parsowanie,
+                                 klasyfikacja wierszy (nic nie zapisuje)
 ```
 
-- **Strategy + Registry:** `ImportService` bierze pierwszy parser z rejestru, którego `sniff(filename, content)` przyjmie plik. **Nowe źródło = nowy adapter + wpis w `build_import_parsers()`** — `ImportService` się nie zmienia (test: `test_a_new_source_needs_no_change_in_the_service`).
+- **Strategy + Registry:** `ImportPreparer` (składany wewnątrz `ImportService`) bierze pierwszy parser z rejestru, którego `sniff(filename, content)` przyjmie plik. **Nowe źródło = nowy adapter + wpis w `build_import_parsers()`** — `ImportService` się nie zmienia (test: `test_a_new_source_needs_no_change_in_the_service`).
 - **Adapter** zna tylko bibliotekę standardową, `openpyxl` i `app.core`; nie zna modułów, ORM ani `AssetService`. Zwraca wiersze neutralne wobec źródła (`ParsedRow`: typ operacji jako tekst wartości `OperationType`, surowy ticker i sufiks giełdy, ilość, cena, kwota, data UTC, `external_ref`). Egzekwuje to `core/tests/test_architecture.py`.
-- **Mapowanie na aplikację** (ticker źródła → ticker aplikacji: `.PL` → `.WA`, `.US` → bez sufiksu, `.DE` → `.DE`; rozpoznanie waloru, deduplikacja, zapis) należy do `ImportService` i `import_mapping.py`. Raport zgodności liczy `ImportReconciler` (`import_reconciliation.py`).
+- **Mapowanie na aplikację** (ticker źródła → ticker aplikacji: `.PL` → `.WA`, `.US` → bez sufiksu, `.DE` → `.DE`; rozpoznanie waloru, deduplikacja, zapis) należy do `ImportPreparer`/`ImportService` i `import_mapping.py`. Raport zgodności liczy `ImportReconciler` (`import_reconciliation.py`).
 
 ## 2. Przepływ
 

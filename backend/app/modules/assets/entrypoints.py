@@ -18,6 +18,7 @@ from decimal import Decimal
 
 from app.core.dependencies import SessionScope, session_scope
 from app.core.errors import BondDataUnavailableError
+from app.core.utils import utc_today
 from app.modules.assets import wiring as assets_wiring
 from app.modules.assets.models.assets import Asset
 from app.modules.assets.services.assets import AssetService
@@ -109,7 +110,7 @@ def refresh_bond_prices(
         with suppress(BondDataUnavailableError):
             cpi_history = provider.fetch_cpi_history()  # None on outage
         ok = bond_pricing.refresh_bond_prices(
-            active_bonds, date.today(), cpi_history=cpi_history
+            active_bonds, utc_today(), cpi_history=cpi_history
         )
         return RefreshResult(ok=ok, failed=len(active_bonds) - ok)
 
@@ -119,7 +120,7 @@ def daily_refresh(scope: SessionScope = session_scope) -> None:
     series terms, and bond prices, then the run is marked finished. A failed
     run is not marked finished and may be started again after
     `STALE_RUN_AFTER`; a rerun rewrites the same rows."""
-    day = date.today()
+    day = utc_today()
     refresh_fx_rates(scope)
     refresh_prices(None, scope)
     sync_bond_terms(None, scope)

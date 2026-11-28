@@ -15,6 +15,7 @@ from app.modules.security.errors import (
     InactiveUserError,
     InvalidAccessTokenError,
     MissingCredentialsError,
+    RegistrationDisabledError,
 )
 from app.modules.security.services.token import TokenService, parse_user_id
 from app.modules.security.wiring import build_auth_service, build_token_service
@@ -54,6 +55,12 @@ def get_current_user(
     if user is None or not user.is_active:
         raise InactiveUserError
     return user
+
+
+def require_registration_enabled() -> None:
+    """Sign-up is closed when `REGISTRATION_ENABLED=false`."""
+    if not get_settings().registration_enabled:
+        raise RegistrationDisabledError
 
 
 def get_current_admin(user: User = Depends(get_current_user)) -> User:

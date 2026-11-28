@@ -72,6 +72,13 @@ class InactiveUserError(BearerAuthenticationError):
         super().__init__("User not found or inactive", "INACTIVE_USER")
 
 
+class RegistrationDisabledError(ForbiddenError):
+    """Sign-up is closed (`REGISTRATION_ENABLED=false`)."""
+
+    def __init__(self) -> None:
+        super().__init__("Registration is disabled", code="REGISTRATION_DISABLED")
+
+
 class AdminRequiredError(ForbiddenError):
     """The endpoint changes data shared by all users (assets, currencies)."""
 

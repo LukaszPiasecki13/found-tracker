@@ -1,7 +1,7 @@
 ---
 id: be-portfolios-module
 status: current
-last_reviewed: 2026-10-06
+last_reviewed: 2026-11-28
 type: mixed
 scope: backend/portfolios
 applies_to:
@@ -95,11 +95,11 @@ Reguły z §3 i wycena to czysta arytmetyka na `Decimal` — `portfolios/domain/
 
 Publiczne API wyłącznie przez `domain/__init__.py` (`__all__`, DOM-11). Komponenty buduje `wiring.py` (`build_portfolio_ledger`, `build_portfolio_valuator`) i wstrzykuje przez konstruktor (DOM-10). Serwis tłumaczy każdy `PortfolioDomainError` w jednym miejscu (`_ledger_errors_rejected` w `services/operations.py`) na `OperationRejectedError` (400) z `code` domeny. Czystość, warstwy i import tylko przez `__init__` sprawdza `tests/unit/test_domain_purity.py`.
 
-**Wariant (a) ADR-0005 jest zastosowany w kodzie:** `numpy` nie wchodzi do `domain/`, wektory metryk są w `services/metrics.py` (§6). ADR ma nadal status `Proposed` — wariant musi zaakceptować właściciel.
+**Wariant (a) ADR-0005 jest zastosowany w kodzie:** `numpy` nie wchodzi do `domain/`, wektory metryk są w `services/vectors.py` (§6). ADR ma nadal status `Proposed` — wariant musi zaakceptować właściciel.
 
 ## 5. Wycena (modele odczytowe)
 
-`PortfolioValuator` liczy dokładnie (na `Decimal`): koszt nabycia `ilość × średnia cena` (waluta waloru) i `× średni kurs` (waluta portfela); wartość rynkowa `ilość × cena bieżąca`, a gdy waluta waloru ≠ waluta bazowa portfela — `× kurs krzyżowy` z mapy `FxMap` (`(id waluty waloru, id waluty bazowej) -> rate[waloru]/rate[bazowej]`, kursy `assets` są „USD za jednostkę”; buduje ją `services/fx.py::FxMapBuilder`, domena dostaje gotową mapę); niezrealizowany wynik, zwrot % pozycji; dla portfela: wartość pozycji, wartość całkowita (z gotówką), wynik względem `total_deposited`, suma `total_fees` pozycji (zwrot portfela to TWR z [§6.1](#61-zwrot-portfela-twr-i-snapshoty-dzienne), nie ze stosunku do wpłat); udział pozycji względem wartości całkowitej. Dzielenie przez zero daje 0. **Brak kursu** (waluta bez notowania; `exchange_rate` równy 1 na walucie innej niż USD to wartość domyślna kolumny, nie kurs) → pola wyceny pozycji `null` + `rate_missing=true`; sumy portfela (`positions_value`, `total_value`, `total_profit_loss`) są `null`, gdy brakuje kursu którejkolwiek pozycji (bez sum częściowych); koszty i `total_fees` nie wymagają kursu. Zaokrąglenie dopiero w schemacie odpowiedzi (typy `RoundedValue`/`RoundedPercent`/`RoundedFees` w `schemas/positions.py`): wartości 3 miejsca, procenty 4, opłaty 2, `ROUND_HALF_EVEN` (jak `round` Pythona).
+`PortfolioValuator` liczy dokładnie (na `Decimal`): koszt nabycia `ilość × średnia cena` (waluta waloru) i `× średni kurs` (waluta portfela); wartość rynkowa `ilość × cena bieżąca`, a gdy waluta waloru ≠ waluta bazowa portfela — `× kurs krzyżowy` z mapy `FxMap` (`(id waluty waloru, id waluty bazowej) -> rate[waloru]/rate[bazowej]`, kursy `assets` są „USD za jednostkę”; buduje ją `services/fx.py::FxMapBuilder`, domena dostaje gotową mapę); niezrealizowany wynik, zwrot % pozycji; dla portfela: wartość pozycji, wartość całkowita (z gotówką), wynik względem `total_deposited`, suma `total_fees` pozycji (zwrot portfela to TWR z [§6.1](#61-zwrot-portfela-twr-i-snapshoty-dzienne), nie ze stosunku do wpłat); udział pozycji względem wartości całkowitej. Dzielenie przez zero daje 0. **Brak kursu** (waluta bez żadnego kursu do USD w historii `assets_fx_rate`, `assets.FxRateService.quoted_currency_ids`; jej `exchange_rate` to wartość domyślna kolumny, nie kurs — kurs zapisany w historii, także równy dokładnie 1, jest kursem) → pola wyceny pozycji `null` + `rate_missing=true`; sumy portfela (`positions_value`, `total_value`, `total_profit_loss`) są `null`, gdy brakuje kursu którejkolwiek pozycji (bez sum częściowych); koszty i `total_fees` nie wymagają kursu. Zaokrąglenie dopiero w schemacie odpowiedzi (typy `RoundedValue`/`RoundedPercent`/`RoundedFees` w `schemas/positions.py`): wartości 3 miejsca, procenty 4, opłaty 2, `ROUND_HALF_EVEN` (jak `round` Pythona).
 
 **Widok w walucie waloru** (bez kursu, też przy `rate_missing`): `market_value_asset_currency` = ilość × cena, `unrealized_pnl_asset_currency` = ilość × (cena − średnia cena), `price_change_pct` = zmiana ceny waloru względem średniej (`null` przy cenie lub średniej `0`). Cena `0` oznacza brak notowania, więc pola w walucie waloru są wtedy `null`. **Rozbicie zysku w PLN**: `price_effect` = ilość × (cena − średnia) × kurs; `fx_effect` = ilość × średnia cena × (kurs − średni kurs zakupu); suma = `unrealized_pnl`. W walucie bazowej `fx_effect` = 0. `fx_rate_applied` (kurs zastosowany, 6 miejsc, `RoundedPositionRate`) jest `null` przy braku kursu. Źródło: `domain/valuation.py`; pola są dodatkowe w `PositionResponse`, istniejące bez zmian.
 
@@ -107,7 +107,7 @@ Serwisy odczytowe zwracają DTO (`PortfolioSummaryResponse`, `PortfolioDetailRes
 
 ## 6. Metryki (wektory)
 
-`MetricsService.portfolio_vectors(owner_id, query)` w `services/metrics.py` (wariant (a) ADR-0005: `numpy` w serwisie). Historia cen przez port `PriceHistoryProvider` (`close_history(ticker, start, end)` z `end` wyłącznym, `current_price(ticker)`), zdefiniowany w tym pliku; `assets.MarketDataService` spełnia go strukturalnie (składa `wiring.py`). Historia każdego tickera jest pobierana raz na żądanie. Kwoty sumowane jako `Decimal`, na `float` zamieniane przy wpisie do wektora (ADR-0010).
+`MetricsService.portfolio_vectors(owner_id, query)` w `services/metrics.py` (wariant (a) ADR-0005: `numpy` w serwisie). Arytmetyka jest rozdzielona: `vectors.py` (`VectorCalculator`, rejestr `VECTORS`), `operation_flows.py` (co jedna operacja zmienia w sumach narastających), `vector_requests.py` (parsowanie żądania i serializacja), `series.py` (typ wektora, wypełnianie luk), `benchmarks.py` (wektory indeksów, ADR-0023; nazwy → tickery w `assets.constants.BENCHMARK_KEYS`). Pierwsze żądanie dnia (UTC) `portfolio-vectors`, `account-vectors` i `GET /portfolios/positions` startuje dzienne odświeżanie przez zależność `assets.dependencies.start_daily_refresh`. Historia cen przez port `PriceHistoryProvider` (`close_history(ticker, start, end)` z `end` wyłącznym, `current_price(ticker)`), zdefiniowany w tym pliku; `assets.MarketDataService` spełnia go strukturalnie (składa `wiring.py`). Historia każdego tickera jest pobierana raz na żądanie. Kwoty sumowane jako `Decimal`, na `float` zamieniane przy wpisie do wektora (ADR-0010).
 
 - Parametry (nazwy z frontendu): `portfolioName` (brak = wszystkie portfele użytkownika), `startDate`/`endDate` (`YYYY-MM-DD`), `interval` (tylko `1d`), `vectors` (lista JSON nazw; pusta = wszystkie). Bez operacji → `{}` (przed walidacją parametrów). Kolejność kontroli: `vectors` → daty → zakres → interwał.
 - Wektory: `date` (każdy dzień od `start` do `end` włącznie, `YYYY-MM-DDT00:00:00`), `assets` (`{ticker: wartości}`), `asset_classes` (`{klasa: wartości}`), `net_deposits_vector`, `transaction_cost_vector`, `profit_vector` (wartość walorów − koszt transakcji), `free_cash_vector` (wpłaty netto − koszt transakcji), `portfolio_value_vector` i jego alias `pocket_value_vector` (wolna gotówka + wartość walorów). Nieznane nazwy są pomijane.
@@ -149,7 +149,8 @@ Zależności zewnętrzne: `assets` (`CurrencyService`, `AssetService`, `MarketDa
 ```text
 portfolios/
 ├─ api/{portfolios,positions,operations,metrics,fx_rates}.py   # __init__.py: wspólny `router` dla main.py
-├─ services/{portfolios,positions,operations,metrics,fx,snapshots}.py
+├─ services/{portfolios,positions,operations,metrics,vectors,operation_flows,vector_requests,series,benchmarks,fx,snapshots}.py
+│          {imports,import_preparation,import_mapping,import_reconciliation}.py
 ├─ domain/{enums,errors,protocols,ledger,valuation,snapshots}.py # + __init__.py z __all__
 ├─ repositories/{portfolios,positions,operations,daily}.py
 ├─ schemas/{portfolios,positions,operations,metrics,fx_rates}.py

@@ -112,7 +112,7 @@ Analiza zbiorcza z datą i źródłami; **nienormatywna** — rekomendacje stąd
 ## Czego tu nie ma
 
 - **`PRODUCT.md`** — kanon produktu w jednym miejscu; do czasu powstania zakres opisuje [`CONTEXT.md`](./business/CONTEXT.md).
-- **Automatyczny walidator** — ręcznie: `python .claude/skills/knowledge-base/scripts/kb_validate.py --root . --strict`. Sekcja *Indeks dokumentów* poniżej pozostaje pusta, dopóki walidator nie wygeneruje jej (`--write-index`).
+- **Automatyczny walidator** — ręcznie: `python <ai-tools>/skills/knowledge-base/scripts/kb_validate.py --root . --strict` (skrypt żyje w repozytorium ai-tools, nie w tym repo). Sekcja *Indeks dokumentów* poniżej pozostaje pusta, dopóki walidator nie wygeneruje jej (`--write-index`).
 
 ## Indeks dokumentów
 

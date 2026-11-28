@@ -38,6 +38,7 @@ Docelowa architektura: Layered Modular Monolith wzorowany na projekcie
 | Run (dev) | `npm run dev` |
 | Build (+ typecheck) | `npm run build` (`tsc -b && vite build`) |
 | Lint | `npm run lint` |
+| Test | `npm test` (Vitest + Testing Library, bez backendu); `npm run test:watch` |
 
 ## Layout
 
@@ -134,8 +135,9 @@ python <ai-tools>/scripts/install.py --target . --only error-handling-patterns,p
 ```
 
 Reguły `architecture-decisions` i `knowledge-base` są zainstalowane (R-11); szablony ADR i
-dokumentów oraz `METADATA.md` — `.claude/skills/knowledge-base/`. Walidator dokumentów:
-`.venv/Scripts/python.exe .claude/skills/knowledge-base/scripts/kb_validate.py --root . --strict`. Uwaga: reguła `architecture-decisions` wskazuje
+dokumentów oraz `METADATA.md` — skill `knowledge-base` z ai-tools (`<ai-tools>/skills/knowledge-base/`;
+w repo nie ma kopii). Walidator dokumentów:
+`.venv/Scripts/python.exe -I <ai-tools>/skills/knowledge-base/scripts/kb_validate.py --root . --strict`. Uwaga: reguła `architecture-decisions` wskazuje
 `docs/business/bdr/` dla decyzji biznesowych, a ten projekt trzyma je w `docs/business/adr/`
 (konwencja projektu wygrywa).
 
