@@ -1,5 +1,17 @@
 import { createTheme } from '@mui/material/styles';
 
+// A system stack: no web font is loaded. (`var(--font-geist-sans)` was never defined here,
+// so the whole declaration was invalid and the browser fell back to its default serif.)
+const FONT_FAMILY = [
+  'system-ui',
+  '-apple-system',
+  '"Segoe UI"',
+  'Roboto',
+  '"Helvetica Neue"',
+  'Arial',
+  'sans-serif',
+].join(',');
+
 export const theme = createTheme({
   // Same breakpoints as Tailwind in waterworks-monitoring-platform: from `lg` (1024px) the
   // sidebar is a static column, below it a drawer.
@@ -40,7 +52,7 @@ export const theme = createTheme({
     divider: '#e5e7eb',
   },
   typography: {
-    fontFamily: 'var(--font-geist-sans), system-ui, sans-serif',
+    fontFamily: FONT_FAMILY,
     h1: {
       fontSize: '2.5rem',
       fontWeight: 700,
