@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -54,11 +54,11 @@ const fillAndSubmit = async (password: string) => {
   await userEvent.click(screen.getByRole('button', { name: 'Zaloguj' }));
 };
 
-const unauthorized = () => Object.assign(new Error('401'), { isAxiosError: true, response: { status: 401 } });
+const unauthorized = () =>
+  Object.assign(new Error('401'), { isAxiosError: true, response: { status: 401 } });
 
 describe('auth flow', () => {
   beforeEach(() => {
-    vi.resetAllMocks();
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
   });
 
@@ -126,7 +126,7 @@ describe('auth flow', () => {
     window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
 
     expect(await screen.findByRole('heading', { name: 'Zaloguj się' })).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByText('Sesja wygasła — zaloguj się ponownie')).toBeInTheDocument());
+    expect(await screen.findByText('Sesja wygasła — zaloguj się ponownie')).toBeInTheDocument();
     expect(tokenStorage.getAccess()).toBeNull();
   });
 });

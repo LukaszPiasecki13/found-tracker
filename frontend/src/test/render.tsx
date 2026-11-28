@@ -28,7 +28,12 @@ interface ProvidersOptions {
 /** Renders `ui` inside the same providers the app uses (theme, query client, snackbar, router). */
 export function renderWithProviders(
   ui: ReactElement,
-  { route = '/', path = '*', queryClient = createTestQueryClient(), extraRoutes }: ProvidersOptions = {},
+  {
+    route = '/',
+    path = '*',
+    queryClient = createTestQueryClient(),
+    extraRoutes,
+  }: ProvidersOptions = {},
   options?: Omit<RenderOptions, 'wrapper'>
 ) {
   const result = render(

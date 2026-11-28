@@ -16,7 +16,11 @@ describe('validateRegistration', () => {
     [{ email: '' }, 'email', 'Email jest wymagany'],
     [{ email: 'jan@' }, 'email', 'Nieprawidłowy format email'],
     [{ password: '', confirmPassword: '' }, 'password', 'Hasło jest wymagane'],
-    [{ password: 'short', confirmPassword: 'short' }, 'password', 'Hasło musi mieć co najmniej 8 znaków'],
+    [
+      { password: 'short', confirmPassword: 'short' },
+      'password',
+      'Hasło musi mieć co najmniej 8 znaków',
+    ],
     [{ confirmPassword: 'other1234' }, 'confirmPassword', 'Hasła nie są identyczne'],
   ])('reports %j', (override, field, message) => {
     expect(validateRegistration({ ...valid, ...override })).toMatchObject({ [field]: message });

@@ -80,7 +80,9 @@ describe('mergeSeriesByDate', () => {
   });
 
   it('sorts by date', () => {
-    const rows = mergeSeriesByDate([{ key: 'a', dates: ['2024-02-01', '2024-01-01'], values: [2, 1] }]);
+    const rows = mergeSeriesByDate([
+      { key: 'a', dates: ['2024-02-01', '2024-01-01'], values: [2, 1] },
+    ]);
     expect(rows.map((row) => row.date)).toEqual(['2024-01-01', '2024-02-01']);
   });
 });

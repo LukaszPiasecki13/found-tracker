@@ -17,7 +17,9 @@ describe('tradeTotals', () => {
   });
 
   it('equals the plain sum when currencies match (rate 1)', () => {
-    expect(tradeTotals('buy', { quantity: 2, price: 50, fee: 1, fxRate: 1 }).totalPortfolioCurrency).toBe(101);
+    expect(
+      tradeTotals('buy', { quantity: 2, price: 50, fee: 1, fxRate: 1 }).totalPortfolioCurrency
+    ).toBe(101);
   });
 });
 

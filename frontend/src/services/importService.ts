@@ -1,22 +1,13 @@
 import api from '../lib/api';
-import type {
-  ImportBatchSummary,
-  ImportBatch,
-  ImportPreview,
-} from '../types/api';
+import type { ImportBatchSummary, ImportBatch, ImportPreview } from '../types/api';
 
 export const importService = {
   async getImports(portfolioId: number): Promise<ImportBatchSummary[]> {
-    const response = await api.get<ImportBatchSummary[]>(
-      `/portfolios/${portfolioId}/imports`
-    );
+    const response = await api.get<ImportBatchSummary[]>(`/portfolios/${portfolioId}/imports`);
     return response.data;
   },
 
-  async previewImport(
-    portfolioId: number,
-    file: File
-  ): Promise<ImportPreview> {
+  async previewImport(portfolioId: number, file: File): Promise<ImportPreview> {
     const formData = new FormData();
     formData.append('file', file);
 
@@ -32,29 +23,19 @@ export const importService = {
     return response.data;
   },
 
-  async commitImport(
-    portfolioId: number,
-    file: File
-  ): Promise<ImportBatch> {
+  async commitImport(portfolioId: number, file: File): Promise<ImportBatch> {
     const formData = new FormData();
     formData.append('file', file);
 
-    const response = await api.post<ImportBatch>(
-      `/portfolios/${portfolioId}/imports`,
-      formData,
-      {
-        headers: {
-          'Content-Type': 'multipart/form-data',
-        },
-      }
-    );
+    const response = await api.post<ImportBatch>(`/portfolios/${portfolioId}/imports`, formData, {
+      headers: {
+        'Content-Type': 'multipart/form-data',
+      },
+    });
     return response.data;
   },
 
-  async revertImportBatch(
-    portfolioId: number,
-    batchId: number
-  ): Promise<ImportBatch> {
+  async revertImportBatch(portfolioId: number, batchId: number): Promise<ImportBatch> {
     const response = await api.post<ImportBatch>(
       `/portfolios/${portfolioId}/imports/${batchId}/revert`
     );

@@ -14,7 +14,9 @@ Krótki opis stanu, żeby mapa wiedzy nie miała dziury. Frontend **nie jest** p
 
 ## Stos
 
-React + Vite + TypeScript, MUI (motyw w `lib/theme.ts`), TanStack Query (dane z API) i TanStack Table, Recharts (wykresy). Build: `npm run build` (`tsc -b && vite build`), lint: `npm run lint`, testy: `npm test` (Vitest + Testing Library + jsdom, `src/test/` ma setup i `renderWithProviders`).
+React + Vite + TypeScript, MUI (motyw w `lib/theme.ts`), TanStack Query (dane z API) i TanStack Table, Recharts (wykresy). Build: `npm run build` (`tsc -b && vite build`), lint: `npm run lint`, testy: `npm test` (Vitest + Testing Library + jsdom), pokrycie: `npm run test:coverage`, format: `npm run format` (Prettier).
+
+**Testy** leżą obok kodu (`X.test.ts(x)`). `src/test/` ma setup, `renderWithProviders`, fabryki obiektów API (`factories.ts`, zamiast rzutowań `as`), błędy axios (`axios.ts`) i `enter` (wpisanie w pole jednym krokiem). Mocki są czyszczone przed każdym testem (`mockReset`, `restoreMocks` w `vite.config.ts`), więc test sam ustawia zwracane wartości.
 
 ## Struktura `frontend/src/`
 

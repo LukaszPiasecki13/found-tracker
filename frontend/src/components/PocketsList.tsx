@@ -79,7 +79,9 @@ const PocketsList: React.FC = () => {
   }
 
   if (error) {
-    return <Alert severity="error">Błąd podczas ładowania portfeli: {getErrorMessage(error)}</Alert>;
+    return (
+      <Alert severity="error">Błąd podczas ładowania portfeli: {getErrorMessage(error)}</Alert>
+    );
   }
 
   return (
@@ -118,7 +120,12 @@ const PocketsList: React.FC = () => {
                   onClick={() => navigate(pocketPath(pocket.name))}
                 >
                   <CardContent>
-                    <Box display="flex" justifyContent="space-between" alignItems="flex-start" mb={2}>
+                    <Box
+                      display="flex"
+                      justifyContent="space-between"
+                      alignItems="flex-start"
+                      mb={2}
+                    >
                       <Box minWidth={0}>
                         {/* A real link: reachable with the keyboard and openable in a new tab. */}
                         <Link
@@ -133,7 +140,11 @@ const PocketsList: React.FC = () => {
                         >
                           {pocket.name}
                         </Link>
-                        <Chip label={pocket.base_currency?.code ?? NO_VALUE} size="small" sx={{ mt: 0.5 }} />
+                        <Chip
+                          label={pocket.base_currency?.code ?? NO_VALUE}
+                          size="small"
+                          sx={{ mt: 0.5 }}
+                        />
                       </Box>
                       <Box display="flex">
                         <IconButton
@@ -165,7 +176,9 @@ const PocketsList: React.FC = () => {
                     <Typography variant="body2" color="text.secondary">
                       Całkowite wpłaty
                     </Typography>
-                    <Typography variant="body1">{formatMoney(pocket.total_deposited, currency)}</Typography>
+                    <Typography variant="body1">
+                      {formatMoney(pocket.total_deposited, currency)}
+                    </Typography>
 
                     <Box mt={1}>
                       <Typography variant="body2" color="text.secondary">
@@ -183,7 +196,9 @@ const PocketsList: React.FC = () => {
 
       <AddPocketDialog open={openAddDialog} onClose={() => setOpenAddDialog(false)} />
 
-      {editingPocket && <EditPocketDialog pocket={editingPocket} onClose={() => setEditingPocket(null)} />}
+      {editingPocket && (
+        <EditPocketDialog pocket={editingPocket} onClose={() => setEditingPocket(null)} />
+      )}
 
       <ConfirmDialog
         open={deletingPocket !== null}

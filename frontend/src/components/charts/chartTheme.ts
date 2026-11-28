@@ -2,10 +2,26 @@ import { NO_VALUE, formatNumber } from '../../utils/formatMoney';
 
 /** Series colors shared by every chart, so one portfolio keeps its color across charts. */
 export const CHART_COLORS = [
-  '#1976d2', '#9c27b0', '#2e7d32', '#ed6c02', '#d32f2f',
-  '#0288d1', '#7b1fa2', '#388e3c', '#f57c00', '#c62828',
-  '#00838f', '#6a1b9a', '#558b2f', '#e65100', '#ad1457',
-  '#0277bd', '#4527a0', '#33691e', '#bf360c', '#880e4f',
+  '#1976d2',
+  '#9c27b0',
+  '#2e7d32',
+  '#ed6c02',
+  '#d32f2f',
+  '#0288d1',
+  '#7b1fa2',
+  '#388e3c',
+  '#f57c00',
+  '#c62828',
+  '#00838f',
+  '#6a1b9a',
+  '#558b2f',
+  '#e65100',
+  '#ad1457',
+  '#0277bd',
+  '#4527a0',
+  '#33691e',
+  '#bf360c',
+  '#880e4f',
 ];
 
 export const GRID_STROKE = '#e0e0e0';
@@ -35,7 +51,14 @@ export const sliceLabelPosition = ({
   outerRadius,
   percent,
 }: SliceLabelProps): { x: number; y: number; text: string } | null => {
-  if (cx == null || cy == null || midAngle == null || innerRadius == null || outerRadius == null || percent == null) {
+  if (
+    cx == null ||
+    cy == null ||
+    midAngle == null ||
+    innerRadius == null ||
+    outerRadius == null ||
+    percent == null
+  ) {
     return null;
   }
   if (percent < MIN_LABELED_SHARE) return null;

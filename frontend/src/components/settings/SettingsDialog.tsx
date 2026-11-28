@@ -52,7 +52,9 @@ export default function SettingsDialog({ open, onClose }: SettingsDialogProps) {
         </IconButton>
       </DialogTitle>
 
-      <Box sx={{ display: 'flex', flex: 1, minHeight: 0, flexDirection: { xs: 'column', sm: 'row' } }}>
+      <Box
+        sx={{ display: 'flex', flex: 1, minHeight: 0, flexDirection: { xs: 'column', sm: 'row' } }}
+      >
         <Box
           role="tablist"
           aria-orientation={isNarrow ? 'horizontal' : 'vertical'}

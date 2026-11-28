@@ -52,12 +52,21 @@ const LineChartCard: React.FC<LineChartCardProps> = ({
     <ResponsiveContainer width="100%" height="100%">
       <LineChart data={[...data]} margin={{ top: 5, right: 10, left: 0, bottom: 5 }}>
         <CartesianGrid strokeDasharray="3 3" stroke={GRID_STROKE} />
-        <XAxis dataKey="date" tick={{ fontSize: 11 }} tickFormatter={formatAxisMonth} interval="preserveStartEnd" />
+        <XAxis
+          dataKey="date"
+          tick={{ fontSize: 11 }}
+          tickFormatter={formatAxisMonth}
+          interval="preserveStartEnd"
+        />
         <YAxis
           tick={{ fontSize: 11 }}
           tickFormatter={yAxisFormatter}
           width={60}
-          label={currency ? { value: `Wartość (${currency})`, angle: -90, position: 'insideLeft' } : undefined}
+          label={
+            currency
+              ? { value: `Wartość (${currency})`, angle: -90, position: 'insideLeft' }
+              : undefined
+          }
         />
         <Tooltip
           formatter={(value: unknown) => tooltipValue(value, currency)}

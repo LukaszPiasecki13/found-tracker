@@ -25,7 +25,10 @@ export interface TradeTotals {
 
 export type TradeSide = 'buy' | 'sell';
 
-export function tradeTotals(side: TradeSide, { quantity, price, fee, fxRate }: TradeInput): TradeTotals {
+export function tradeTotals(
+  side: TradeSide,
+  { quantity, price, fee, fxRate }: TradeInput
+): TradeTotals {
   const gross = quantity * price;
   const net = side === 'buy' ? gross + fee : gross - fee;
   return {

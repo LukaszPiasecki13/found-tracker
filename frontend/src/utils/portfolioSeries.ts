@@ -55,10 +55,7 @@ export function pieSlices(
  * @param deposits - Array of net deposit values
  * @returns Array of return percentages, as long as `profit`
  */
-export function returnPercent(
-  profit: number[],
-  deposits: number[]
-): (number | null)[] {
+export function returnPercent(profit: number[], deposits: number[]): (number | null)[] {
   return profit.map((p, idx) => {
     const d = deposits[idx];
     if (d == null || d <= 0 || p == null) return null;

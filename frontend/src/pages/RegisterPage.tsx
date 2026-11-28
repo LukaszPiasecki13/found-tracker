@@ -7,7 +7,11 @@ import { validateRegistration } from '../lib/registration';
 import type { RegistrationErrors, RegistrationForm } from '../lib/registration';
 
 const RegisterPage: React.FC = () => {
-  const [form, setForm] = useState<RegistrationForm>({ email: '', password: '', confirmPassword: '' });
+  const [form, setForm] = useState<RegistrationForm>({
+    email: '',
+    password: '',
+    confirmPassword: '',
+  });
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errors, setErrors] = useState<RegistrationErrors>({});
   const { register, isAuthenticated } = useAuth();

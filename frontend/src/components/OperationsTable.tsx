@@ -98,7 +98,8 @@ const buildColumns = (showPocket: boolean) => [
         columnHelper.accessor('portfolio_id', {
           id: 'pocket',
           header: 'Portfel',
-          cell: (info) => info.table.options.meta?.operations?.pocketNames.get(info.getValue()) ?? NO_VALUE,
+          cell: (info) =>
+            info.table.options.meta?.operations?.pocketNames.get(info.getValue()) ?? NO_VALUE,
         }),
       ]
     : []),
@@ -174,7 +175,12 @@ const buildColumns = (showPocket: boolean) => [
   }),
 ];
 
-const OperationsTable: React.FC<OperationsTableProps> = ({ operations, isLoading, error, showPocket = false }) => {
+const OperationsTable: React.FC<OperationsTableProps> = ({
+  operations,
+  isLoading,
+  error,
+  showPocket = false,
+}) => {
   // Newest first: the list is used to check what was just booked.
   const [sorting, setSorting] = useState<SortingState>([{ id: 'operation_date', desc: true }]);
   const [editingOperation, setEditingOperation] = useState<Operation | null>(null);
@@ -244,7 +250,11 @@ const OperationsTable: React.FC<OperationsTableProps> = ({ operations, isLoading
                   const sorted = header.column.getIsSorted();
                   const label = flexRender(header.column.columnDef.header, header.getContext());
                   return (
-                    <TableCell key={header.id} sx={{ fontWeight: 'bold' }} sortDirection={sorted || false}>
+                    <TableCell
+                      key={header.id}
+                      sx={{ fontWeight: 'bold' }}
+                      sortDirection={sorted || false}
+                    >
                       {header.column.getCanSort() ? (
                         <TableSortLabel
                           active={!!sorted}
@@ -266,7 +276,9 @@ const OperationsTable: React.FC<OperationsTableProps> = ({ operations, isLoading
             {table.getRowModel().rows.map((row) => (
               <TableRow key={row.id} hover>
                 {row.getVisibleCells().map((cell) => (
-                  <TableCell key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</TableCell>
+                  <TableCell key={cell.id}>
+                    {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                  </TableCell>
                 ))}
               </TableRow>
             ))}
@@ -275,7 +287,10 @@ const OperationsTable: React.FC<OperationsTableProps> = ({ operations, isLoading
       </TableContainer>
 
       {editingOperation && (
-        <EditOperationDialog operation={editingOperation} onClose={() => setEditingOperation(null)} />
+        <EditOperationDialog
+          operation={editingOperation}
+          onClose={() => setEditingOperation(null)}
+        />
       )}
 
       <ConfirmDialog

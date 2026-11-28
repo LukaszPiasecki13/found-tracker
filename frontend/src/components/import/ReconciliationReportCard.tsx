@@ -15,9 +15,9 @@ interface ReconciliationReportCardProps {
   reconciliation: ReconciliationReport | null;
 }
 
-export const ReconciliationReportCard: React.FC<
-  ReconciliationReportCardProps
-> = ({ reconciliation }) => {
+export const ReconciliationReportCard: React.FC<ReconciliationReportCardProps> = ({
+  reconciliation,
+}) => {
   if (!reconciliation) {
     return null;
   }
@@ -61,11 +61,8 @@ export const ReconciliationReportCard: React.FC<
           <>
             <Divider sx={{ my: 2 }} />
             <Typography variant="body2">
-              Zysk ze zamkniętych pozycji (raportowany):
-              {' '}
-              <strong>
-                {reconciliation.closed_profit_reported.toFixed(2)}
-              </strong>
+              Zysk ze zamkniętych pozycji (raportowany):{' '}
+              <strong>{reconciliation.closed_profit_reported.toFixed(2)}</strong>
             </Typography>
           </>
         )}

@@ -159,7 +159,10 @@ const ImportDialog: React.FC<ImportDialogProps> = ({ open, onClose, pocketId }) 
               id="import-file-input"
               disabled={busy}
             />
-            <label htmlFor="import-file-input" style={{ cursor: busy ? 'default' : 'pointer', display: 'block' }}>
+            <label
+              htmlFor="import-file-input"
+              style={{ cursor: busy ? 'default' : 'pointer', display: 'block' }}
+            >
               <CloudUploadIcon sx={{ fontSize: 40, color: 'primary.main', mb: 1 }} />
               <Typography variant="h6" gutterBottom>
                 {previewMutation.isPending
@@ -194,8 +197,8 @@ const ImportDialog: React.FC<ImportDialogProps> = ({ open, onClose, pocketId }) 
 
               {alreadyImported && (
                 <Alert severity="warning" sx={{ mb: 2 }}>
-                  Ten plik został już zatwierdzony. Cofnij ten import na liście poniżej, aby
-                  wczytać go ponownie.
+                  Ten plik został już zatwierdzony. Cofnij ten import na liście poniżej, aby wczytać
+                  go ponownie.
                 </Alert>
               )}
 

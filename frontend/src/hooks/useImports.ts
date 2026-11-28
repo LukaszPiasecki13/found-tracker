@@ -19,7 +19,8 @@ export const useImports = (portfolioId: number | undefined) => {
 // The preview stores nothing; its errors are shown inside the dialog, not as a snackbar.
 export const usePreviewImport = () => {
   return useMutation({
-    mutationFn: ({ portfolioId, file }: ImportFileRequest) => importService.previewImport(portfolioId, file),
+    mutationFn: ({ portfolioId, file }: ImportFileRequest) =>
+      importService.previewImport(portfolioId, file),
   });
 };
 
@@ -28,7 +29,8 @@ export const useCommitImport = () => {
   const notify = useNotify();
 
   return useMutation({
-    mutationFn: ({ portfolioId, file }: ImportFileRequest) => importService.commitImport(portfolioId, file),
+    mutationFn: ({ portfolioId, file }: ImportFileRequest) =>
+      importService.commitImport(portfolioId, file),
     onSuccess: () => {
       void invalidatePortfolioData(queryClient);
       notify.success('Import zatwierdzony pomyślnie');

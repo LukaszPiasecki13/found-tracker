@@ -24,7 +24,13 @@ export default function AuthLayout({ title, children }: AuthLayoutProps) {
             <Typography variant="h4" component="h1" gutterBottom align="center">
               FundTracker
             </Typography>
-            <Typography variant="h5" component="h2" gutterBottom align="center" color="text.secondary">
+            <Typography
+              variant="h5"
+              component="h2"
+              gutterBottom
+              align="center"
+              color="text.secondary"
+            >
               {title}
             </Typography>
             {children}

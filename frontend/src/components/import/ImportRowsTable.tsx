@@ -20,10 +20,7 @@ interface ImportRowsTableProps {
 const getRowStatusColor = (
   status: ImportRowStatus
 ): 'success' | 'default' | 'warning' | 'error' => {
-  const colors: Record<
-    ImportRowStatus,
-    'success' | 'default' | 'warning' | 'error'
-  > = {
+  const colors: Record<ImportRowStatus, 'success' | 'default' | 'warning' | 'error'> = {
     ok: 'success',
     duplicate: 'default',
     unrecognized: 'warning',

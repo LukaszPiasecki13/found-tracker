@@ -28,11 +28,7 @@ const Detail: React.FC<DetailProps> = ({ label, value, hint }) => (
 const PositionDetails: React.FC<PositionDetailsProps> = ({ position, currencyCode }) => {
   const assetCode = position.asset.currency.code;
   return (
-    <Box
-      display="grid"
-      gridTemplateColumns="repeat(auto-fit, minmax(180px, 1fr))"
-      gap={2}
-    >
+    <Box display="grid" gridTemplateColumns="repeat(auto-fit, minmax(180px, 1fr))" gap={2}>
       <Detail
         label="Średnia cena zakupu"
         value={formatMoney(position.average_buy_price, assetCode, 'code')}
@@ -64,8 +60,7 @@ const PositionDetails: React.FC<PositionDetailsProps> = ({ position, currencyCod
       />
       {position.rate_missing && (
         <Typography variant="body2" color="text.secondary" sx={{ gridColumn: '1 / -1' }}>
-          Brak kursu {assetCode}/{currencyCode}: wartość i zysk w {currencyCode}{' '}
-          niedostępne.
+          Brak kursu {assetCode}/{currencyCode}: wartość i zysk w {currencyCode} niedostępne.
         </Typography>
       )}
     </Box>

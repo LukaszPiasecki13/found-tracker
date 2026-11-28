@@ -38,7 +38,11 @@ const PocketDetailsPage: React.FC = () => {
   const pocketName = usePocketNameParam();
   const navigate = useNavigate();
 
-  const { data: pocket, isLoading: pocketLoading, error: pocketError } = usePocketByName(pocketName);
+  const {
+    data: pocket,
+    isLoading: pocketLoading,
+    error: pocketError,
+  } = usePocketByName(pocketName);
   const { data: positions, isLoading: positionsLoading } = usePositions(pocketName);
 
   const [openBuyDialog, setOpenBuyDialog] = useState(false);
@@ -93,10 +97,7 @@ const PocketDetailsPage: React.FC = () => {
         </Box>
 
         <ButtonGroup variant="outlined">
-          <Button
-            startIcon={<EditIcon />}
-            onClick={() => setOpenEditDialog(true)}
-          >
+          <Button startIcon={<EditIcon />} onClick={() => setOpenEditDialog(true)}>
             Edytuj
           </Button>
           <Button
@@ -196,11 +197,7 @@ const PocketDetailsPage: React.FC = () => {
 
       {/* Action Buttons */}
       <Box display="flex" gap={2} mb={3}>
-        <Button
-          variant="contained"
-          startIcon={<AddIcon />}
-          onClick={() => setOpenBuyDialog(true)}
-        >
+        <Button variant="contained" startIcon={<AddIcon />} onClick={() => setOpenBuyDialog(true)}>
           Kup aktywo
         </Button>
         <Button
@@ -240,13 +237,13 @@ const PocketDetailsPage: React.FC = () => {
       </Box>
 
       {/* Dialogs */}
-      <BuyAssetDialog 
-        open={openBuyDialog} 
+      <BuyAssetDialog
+        open={openBuyDialog}
         onClose={() => setOpenBuyDialog(false)}
         pocketId={pocket.id}
       />
-      <SellAssetDialog 
-        open={openSellDialog} 
+      <SellAssetDialog
+        open={openSellDialog}
         onClose={() => setOpenSellDialog(false)}
         pocketId={pocket.id}
         positions={positions || []}

@@ -83,7 +83,8 @@ const STATUS_MESSAGES: Record<number, string> = {
   429: ERROR_MESSAGES.RATE_LIMIT_EXCEEDED,
 };
 
-export const NETWORK_ERROR_MESSAGE = 'Brak połączenia z serwerem — sprawdź połączenie i spróbuj ponownie';
+export const NETWORK_ERROR_MESSAGE =
+  'Brak połączenia z serwerem — sprawdź połączenie i spróbuj ponownie';
 export const SERVER_ERROR_MESSAGE = 'Błąd serwera — spróbuj ponownie za chwilę';
 export const GENERIC_ERROR_MESSAGE = 'Coś poszło nie tak — spróbuj ponownie';
 

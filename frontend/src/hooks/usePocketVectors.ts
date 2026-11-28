@@ -11,7 +11,13 @@ interface PocketVectorsArgs {
 }
 
 /** One definition for the single and the multi-portfolio hook: same keys, same cache. */
-const pocketVectorsQuery = ({ pocketName, startDate, endDate, vectors, benchmarks }: PocketVectorsArgs) => ({
+const pocketVectorsQuery = ({
+  pocketName,
+  startDate,
+  endDate,
+  vectors,
+  benchmarks,
+}: PocketVectorsArgs) => ({
   queryKey: ['pocket-vectors', pocketName, startDate, endDate, vectors, benchmarks],
   queryFn: () =>
     analyticsService.getPocketVectors({

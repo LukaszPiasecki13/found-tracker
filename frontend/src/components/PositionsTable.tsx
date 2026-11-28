@@ -109,14 +109,12 @@ const PositionsTable: React.FC<PositionsTableProps> = ({ positions, isLoading, c
       }),
       columnHelper.accessor('average_buy_price', {
         header: 'Śr. cena zakupu',
-        cell: (info) =>
-          formatMoney(info.getValue(), info.row.original.asset.currency.code, 'code'),
+        cell: (info) => formatMoney(info.getValue(), info.row.original.asset.currency.code, 'code'),
       }),
       columnHelper.accessor((row) => row.asset.current_price, {
         id: 'current_price',
         header: 'Cena aktualna',
-        cell: (info) =>
-          formatMoney(info.getValue(), info.row.original.asset.currency.code, 'code'),
+        cell: (info) => formatMoney(info.getValue(), info.row.original.asset.currency.code, 'code'),
       }),
       columnHelper.accessor('price_change_pct', {
         header: 'Zmiana ceny %',
@@ -139,11 +137,7 @@ const PositionsTable: React.FC<PositionsTableProps> = ({ positions, isLoading, c
           if (value == null) return NO_VALUE;
           const amount = Number(value);
           return (
-            <Box
-              display="flex"
-              alignItems="center"
-              title="Bez dywidend i odsetek"
-            >
+            <Box display="flex" alignItems="center" title="Bez dywidend i odsetek">
               {amount >= 0 ? (
                 <TrendingUpIcon fontSize="small" color="success" />
               ) : (
@@ -213,9 +207,7 @@ const PositionsTable: React.FC<PositionsTableProps> = ({ positions, isLoading, c
   if (!positions || positions.length === 0) {
     return (
       <Paper sx={{ p: 4, textAlign: 'center' }}>
-        <Typography color="text.secondary">
-          Brak pozycji w tym portfelu
-        </Typography>
+        <Typography color="text.secondary">Brak pozycji w tym portfelu</Typography>
       </Paper>
     );
   }

@@ -1,13 +1,14 @@
 import axios, { AxiosError } from 'axios';
-import type { AxiosResponse, InternalAxiosRequestConfig } from 'axios';
+import type { InternalAxiosRequestConfig } from 'axios';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import api, { SESSION_EXPIRED_EVENT } from './api';
 import { tokenStorage } from './tokenStorage';
+import { axiosResponse } from '../test/axios';
 
 type Handler = (config: InternalAxiosRequestConfig) => { status: number; data?: unknown };
 
 const answer = (config: InternalAxiosRequestConfig, status: number, data: unknown = {}) => {
-  const response = { status, statusText: '', headers: {}, config, data } as AxiosResponse;
+  const response = axiosResponse(config, status, data);
   return status < 400
     ? Promise.resolve(response)
     : Promise.reject(new AxiosError('Request failed', 'ERR_BAD_REQUEST', config, {}, response));
@@ -64,7 +65,9 @@ describe('api client', () => {
 
   it('shares one refresh between parallel requests', async () => {
     const refresh = vi.spyOn(axios, 'post').mockResolvedValue({ data: { access: 'new-access' } });
-    serve((config) => (authHeader(config) === 'Bearer new-access' ? { status: 200 } : { status: 401 }));
+    serve((config) =>
+      authHeader(config) === 'Bearer new-access' ? { status: 200 } : { status: 401 }
+    );
 
     await Promise.all([api.get('/a'), api.get('/b'), api.get('/c')]);
 

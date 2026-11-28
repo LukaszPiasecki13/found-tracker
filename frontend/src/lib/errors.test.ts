@@ -1,5 +1,3 @@
-import { AxiosError, AxiosHeaders } from 'axios';
-import type { AxiosResponse, InternalAxiosRequestConfig } from 'axios';
 import { describe, expect, it } from 'vitest';
 import {
   ERROR_MESSAGES,
@@ -9,13 +7,7 @@ import {
   getErrorMessage,
   isClientError,
 } from './errors';
-
-const config = { headers: new AxiosHeaders() } as InternalAxiosRequestConfig;
-
-const httpError = (status: number, data: unknown): AxiosError => {
-  const response = { status, statusText: '', headers: {}, config, data } as AxiosResponse;
-  return new AxiosError('Request failed', 'ERR_BAD_RESPONSE', config, {}, response);
-};
+import { httpError, networkError } from '../test/axios';
 
 describe('getErrorMessage', () => {
   it.each(Object.entries(ERROR_MESSAGES))('maps code %s to its Polish message', (code, message) => {
@@ -25,9 +17,9 @@ describe('getErrorMessage', () => {
 
   it('knows the code the rate limiter actually sends', () => {
     // The backend answers 429 with RATE_LIMIT_EXCEEDED (core/rate_limit.py).
-    expect(getErrorMessage(httpError(429, { code: 'RATE_LIMIT_EXCEEDED', detail: 'Too many requests' }))).toBe(
-      'Zbyt wiele prób, spróbuj ponownie za chwilę'
-    );
+    expect(
+      getErrorMessage(httpError(429, { code: 'RATE_LIMIT_EXCEEDED', detail: 'Too many requests' }))
+    ).toBe('Zbyt wiele prób, spróbuj ponownie za chwilę');
   });
 
   it('falls back to the status message for an unknown code', () => {
@@ -48,12 +40,13 @@ describe('getErrorMessage', () => {
   });
 
   it('never shows internals of a 5xx answer', () => {
-    expect(getErrorMessage(httpError(500, { detail: 'Traceback ... sqlalchemy' }))).toBe(SERVER_ERROR_MESSAGE);
+    expect(getErrorMessage(httpError(500, { detail: 'Traceback ... sqlalchemy' }))).toBe(
+      SERVER_ERROR_MESSAGE
+    );
   });
 
   it('reports a request without an answer as a connection problem', () => {
-    const error = new AxiosError('Network Error', 'ERR_NETWORK', config, {});
-    expect(getErrorMessage(error)).toBe(NETWORK_ERROR_MESSAGE);
+    expect(getErrorMessage(networkError())).toBe(NETWORK_ERROR_MESSAGE);
   });
 
   it('handles an empty body', () => {
@@ -71,7 +64,7 @@ describe('isClientError', () => {
   it('is true only for 4xx answers', () => {
     expect(isClientError(httpError(404, {}))).toBe(true);
     expect(isClientError(httpError(500, {}))).toBe(false);
-    expect(isClientError(new AxiosError('Network Error', 'ERR_NETWORK', config, {}))).toBe(false);
+    expect(isClientError(networkError())).toBe(false);
     expect(isClientError(new Error('x'))).toBe(false);
   });
 });

@@ -12,7 +12,12 @@ import {
 } from '@mui/material';
 import { useUpdateOperation } from '../../hooks/useOperations';
 import { getOperationTypeLabel } from '../../lib/operations';
-import { buildChanges, isOperationFormValid, operationFields, toForm } from '../../lib/operationForm';
+import {
+  buildChanges,
+  isOperationFormValid,
+  operationFields,
+  toForm,
+} from '../../lib/operationForm';
 import type { OperationForm } from '../../lib/operationForm';
 import type { Operation } from '../../types/api';
 
@@ -33,7 +38,7 @@ const EditOperationDialog: React.FC<EditOperationDialogProps> = ({ operation, on
   const updateField =
     (field: keyof OperationForm) =>
     (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
-    setForm((prev) => ({ ...prev, [field]: e.target.value }));
+      setForm((prev) => ({ ...prev, [field]: e.target.value }));
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

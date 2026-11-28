@@ -144,14 +144,7 @@ export interface Position {
 }
 
 export type OperationType =
-  | 'buy'
-  | 'sell'
-  | 'deposit'
-  | 'withdrawal'
-  | 'dividend'
-  | 'interest'
-  | 'fee'
-  | 'split';
+  'buy' | 'sell' | 'deposit' | 'withdrawal' | 'dividend' | 'interest' | 'fee' | 'split';
 
 export interface Operation {
   id: number;

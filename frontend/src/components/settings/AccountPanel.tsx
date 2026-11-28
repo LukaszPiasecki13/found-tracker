@@ -17,7 +17,14 @@ export default function AccountPanel() {
       <Divider />
       <Box sx={{ px: { xs: 2, sm: 3 }, py: 3 }}>
         {user ? (
-          <Box sx={{ display: 'grid', gridTemplateColumns: 'max-content 1fr', gap: 2, alignItems: 'center' }}>
+          <Box
+            sx={{
+              display: 'grid',
+              gridTemplateColumns: 'max-content 1fr',
+              gap: 2,
+              alignItems: 'center',
+            }}
+          >
             <Typography variant="body2" color="text.secondary">
               E-mail
             </Typography>

@@ -4,42 +4,40 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import OperationsTable from './OperationsTable';
 import { operationService } from '../services/operationService';
 import { pocketService } from '../services/pocketService';
+import { operation, pocket as pocketFixture } from '../test/factories';
 import { renderWithProviders } from '../test/render';
-import type { Operation, Pocket } from '../types/api';
+import type { Operation } from '../types/api';
 
 vi.mock('../services/operationService');
 vi.mock('../services/pocketService');
 
-const base: Operation = {
-  id: 1,
-  portfolio_id: 10,
-  asset_id: null,
-  asset: null,
-  operation_type: 'deposit',
-  quantity: null,
-  price: null,
-  amount: 1000,
-  fee: 0,
-  fx_rate: 1,
-  notes: '',
-  operation_date: '2024-03-01',
-  created_at: '2024-03-01T10:00:00',
-};
+const base = operation({ id: 1, portfolio_id: 10 });
 
 const operations: Operation[] = [
   base,
-  { ...base, id: 2, operation_type: 'fee', amount: 12.5, operation_date: '2024-03-05', notes: 'opłata roczna' },
+  {
+    ...base,
+    id: 2,
+    operation_type: 'fee',
+    amount: 12.5,
+    operation_date: '2024-03-05',
+    notes: 'opłata roczna',
+  },
   { ...base, id: 3, operation_type: 'dividend', amount: 30, operation_date: '2024-02-01' },
 ];
 
-const pocket = { id: 10, name: 'IKE' } as Pocket;
+const pocket = pocketFixture({ id: 10, name: 'IKE' });
 
-const rowOf = (text: string) => screen.getByText(text).closest('tr') as HTMLElement;
+// Finds the table row by the text of one of its cells.
+const rowOf = (text: string): HTMLElement => {
+  const row = screen.getAllByRole('row').find((candidate) => within(candidate).queryByText(text));
+  if (!row) throw new Error(`No table row contains "${text}"`);
+  return row;
+};
 
 describe('OperationsTable', () => {
   beforeEach(() => {
-    // Call history only: the portfolio list mock set by one test may stay.
-    vi.clearAllMocks();
+    vi.mocked(pocketService.getPockets).mockResolvedValue([]);
   });
 
   it('shows the sign of each cash effect, a fee takes cash away', () => {
@@ -59,7 +57,10 @@ describe('OperationsTable', () => {
 
   it('lists the newest operation first', () => {
     renderWithProviders(<OperationsTable operations={operations} />);
-    const dates = screen.getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[0].textContent);
+    const dates = screen
+      .getAllByRole('row')
+      .slice(1)
+      .map((row) => within(row).getAllByRole('cell')[0].textContent);
     expect(dates).toEqual(['05.03.2024', '01.03.2024', '01.02.2024']);
   });
 
@@ -87,14 +88,18 @@ describe('OperationsTable', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Usuń operację' }));
     expect(operationService.deleteOperation).not.toHaveBeenCalled();
 
-    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Usuń' }));
+    await userEvent.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Usuń' })
+    );
     expect(operationService.deleteOperation).toHaveBeenCalledWith(1);
   });
 
   it('does not delete when the user cancels', async () => {
     renderWithProviders(<OperationsTable operations={[base]} />);
     await userEvent.click(screen.getByRole('button', { name: 'Usuń operację' }));
-    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Anuluj' }));
+    await userEvent.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Anuluj' })
+    );
     expect(operationService.deleteOperation).not.toHaveBeenCalled();
   });
 });

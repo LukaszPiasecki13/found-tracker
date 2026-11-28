@@ -115,7 +115,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     async (userData: RegisterRequest) => {
       try {
         await authService.register(userData);
-        enqueueSnackbar('Konto utworzone pomyślnie. Możesz się teraz zalogować.', { variant: 'success' });
+        enqueueSnackbar('Konto utworzone pomyślnie. Możesz się teraz zalogować.', {
+          variant: 'success',
+        });
         navigate('/login');
       } catch (error) {
         enqueueSnackbar(getErrorMessage(error), { variant: 'error' });

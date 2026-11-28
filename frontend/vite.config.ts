@@ -24,7 +24,17 @@ export default defineConfig({
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
     css: false,
-    testTimeout: 20000,
+    testTimeout: 10000,
+    // Every test starts from clean mocks and real spies: no call history or return
+    // values leak between tests.
+    mockReset: true,
+    restoreMocks: true,
+    coverage: {
+      provider: 'v8',
+      include: ['src/**/*.{ts,tsx}'],
+      exclude: ['src/test/**', 'src/**/*.test.{ts,tsx}', 'src/main.tsx', 'src/types/**'],
+      reporter: ['text-summary', 'html'],
+    },
     // Money formatting depends on the time zone and locale of the machine.
     env: { TZ: 'Europe/Warsaw' },
   },

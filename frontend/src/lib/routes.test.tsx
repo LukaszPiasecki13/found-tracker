@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { usePocketNameParam } from '../hooks/usePocketNameParam';
-import { pocketPath } from './routes';
+import { pocketPath, redirectTargetFrom } from './routes';
 
 const ShowName = () => <output>{usePocketNameParam()}</output>;
 
@@ -38,5 +38,25 @@ describe('portfolio name round trip through the router', () => {
   it('reads the name on a sub-page too', () => {
     renderAt(pocketPath('Zysk 50%', 'charts'));
     expect(screen.getByRole('status')).toHaveTextContent('Zysk 50%');
+  });
+});
+
+describe('redirectTargetFrom', () => {
+  it('returns the page the user was sent away from, with its query string', () => {
+    expect(redirectTargetFrom({ from: { pathname: '/pockets/IKE/charts', search: '?x=1' } })).toBe(
+      '/pockets/IKE/charts?x=1'
+    );
+  });
+
+  it.each([
+    ['no state', null],
+    ['empty state', {}],
+    ['a non-string path', { from: { pathname: 42 } }],
+    ['an external-looking path', { from: { pathname: '//evil.example/x' } }],
+    ['a path without a leading slash', { from: { pathname: 'evil.example' } }],
+    ['the login page itself', { from: { pathname: '/login' } }],
+    ['the register page', { from: { pathname: '/register' } }],
+  ])('falls back to / for %s', (_label, state) => {
+    expect(redirectTargetFrom(state)).toBe('/');
   });
 });

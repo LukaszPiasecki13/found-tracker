@@ -52,19 +52,30 @@ const PocketChartsPage: React.FC = () => {
   const startDate = userStartDate ?? firstOperationDate;
   const [endDate, setEndDate] = useState(dayjs().format(DATE_FORMAT));
 
-  const { data: pocket, isLoading: pocketLoading, error: pocketError } = usePocketByName(pocketName);
-  const { data: positions, isLoading: positionsLoading, error: positionsError } = usePositions(pocketName);
-  const { data: vectors, isLoading: vectorsQueryLoading, error: vectorsError } = usePocketVectors(
-    pocketName,
-    startDate,
-    endDate
-  );
+  const {
+    data: pocket,
+    isLoading: pocketLoading,
+    error: pocketError,
+  } = usePocketByName(pocketName);
+  const {
+    data: positions,
+    isLoading: positionsLoading,
+    error: positionsError,
+  } = usePositions(pocketName);
+  const {
+    data: vectors,
+    isLoading: vectorsQueryLoading,
+    error: vectorsError,
+  } = usePocketVectors(pocketName, startDate, endDate);
   const vectorsLoading = vectorsQueryLoading || (startDate === '' && operationsLoading);
 
   const timeSeriesData = useMemo(() => buildTimeSeries(vectors), [vectors]);
   const returnPercentData = useMemo(() => buildReturnSeries(vectors), [vectors]);
   const riskData = useMemo(() => buildRiskSeries(vectors), [vectors]);
-  const comparisonData = useMemo(() => buildValueVsDepositsSeries(vectors, 'Wartość portfela'), [vectors]);
+  const comparisonData = useMemo(
+    () => buildValueVsDepositsSeries(vectors, 'Wartość portfela'),
+    [vectors]
+  );
   const assetsData = useMemo(() => buildStackSeries(vectors?.date, vectors?.assets), [vectors]);
   const assetClassesData = useMemo(
     () => buildStackSeries(vectors?.date, vectors?.asset_classes),
@@ -85,7 +96,8 @@ const PocketChartsPage: React.FC = () => {
 
   const currencySplit = useCurrencySplit(pocketName);
   const currencyPie = useMemo(
-    () => (currencySplit.data?.items ?? []).map((item) => ({ name: item.currency, value: item.value })),
+    () =>
+      (currencySplit.data?.items ?? []).map((item) => ({ name: item.currency, value: item.value })),
     [currencySplit.data]
   );
 
@@ -236,7 +248,10 @@ const PocketChartsPage: React.FC = () => {
             data={assetClassesData.data}
             dataKeys={assetClassesData.keys}
             loading={vectorsLoading}
-            error={errorMessage ?? (assetClassesData.keys.length === 0 ? 'Brak danych o klasach aktywów' : null)}
+            error={
+              errorMessage ??
+              (assetClassesData.keys.length === 0 ? 'Brak danych o klasach aktywów' : null)
+            }
           />
         </Grid>
 

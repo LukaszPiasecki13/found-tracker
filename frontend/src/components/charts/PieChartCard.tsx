@@ -77,7 +77,12 @@ const PieChartCard: React.FC<PieChartCardProps> = ({
               ))}
             </Pie>
             <Tooltip formatter={(value: unknown) => tooltipValue(value, currency)} />
-            <Legend layout="vertical" verticalAlign="middle" align="right" wrapperStyle={{ fontSize: 12 }} />
+            <Legend
+              layout="vertical"
+              verticalAlign="middle"
+              align="right"
+              wrapperStyle={{ fontSize: 12 }}
+            />
           </PieChart>
         </ResponsiveContainer>
       )}

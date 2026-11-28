@@ -1,23 +1,18 @@
-import { AxiosError, AxiosHeaders } from 'axios';
-import type { AxiosResponse, InternalAxiosRequestConfig } from 'axios';
 import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
 import { invalidatePortfolioData, shouldRetry } from './queryClient';
-
-const config = { headers: new AxiosHeaders() } as InternalAxiosRequestConfig;
-const withStatus = (status: number) =>
-  new AxiosError('x', 'ERR', config, {}, { status, statusText: '', headers: {}, config, data: {} } as AxiosResponse);
+import { httpError, networkError } from '../test/axios';
 
 describe('shouldRetry', () => {
   it('does not repeat a request the server rejected as invalid', () => {
-    expect(shouldRetry(0, withStatus(404))).toBe(false);
-    expect(shouldRetry(0, withStatus(422))).toBe(false);
+    expect(shouldRetry(0, httpError(404))).toBe(false);
+    expect(shouldRetry(0, httpError(422))).toBe(false);
   });
 
   it('retries a server or network failure once', () => {
-    expect(shouldRetry(0, withStatus(503))).toBe(true);
-    expect(shouldRetry(1, withStatus(503))).toBe(false);
-    expect(shouldRetry(0, new AxiosError('Network Error', 'ERR_NETWORK', config, {}))).toBe(true);
+    expect(shouldRetry(0, httpError(503))).toBe(true);
+    expect(shouldRetry(1, httpError(503))).toBe(false);
+    expect(shouldRetry(0, networkError())).toBe(true);
   });
 });
 

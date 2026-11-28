@@ -31,7 +31,10 @@ const AccountChartsPage: React.FC = () => {
   const timeSeriesData = useMemo(() => buildTimeSeries(vectors), [vectors]);
   const returnPercentData = useMemo(() => buildReturnSeries(vectors), [vectors]);
   const riskData = useMemo(() => buildRiskSeries(vectors), [vectors]);
-  const comparisonData = useMemo(() => buildValueVsDepositsSeries(vectors, 'Wartość konta'), [vectors]);
+  const comparisonData = useMemo(
+    () => buildValueVsDepositsSeries(vectors, 'Wartość konta'),
+    [vectors]
+  );
   const assetClassesData = useMemo(
     () => buildStackSeries(vectors?.date, vectors?.asset_classes),
     [vectors]
@@ -39,7 +42,8 @@ const AccountChartsPage: React.FC = () => {
 
   const currencySplit = useCurrencySplit();
   const currencyPie = useMemo(
-    () => (currencySplit.data?.items ?? []).map((item) => ({ name: item.currency, value: item.value })),
+    () =>
+      (currencySplit.data?.items ?? []).map((item) => ({ name: item.currency, value: item.value })),
     [currencySplit.data]
   );
 
@@ -193,7 +197,10 @@ const AccountChartsPage: React.FC = () => {
             data={assetClassesData.data}
             dataKeys={assetClassesData.keys}
             loading={isLoading}
-            error={errorMessage ?? (assetClassesData.keys.length === 0 ? 'Brak danych o klasach aktywów' : null)}
+            error={
+              errorMessage ??
+              (assetClassesData.keys.length === 0 ? 'Brak danych o klasach aktywów' : null)
+            }
           />
         </Grid>
       </Grid>

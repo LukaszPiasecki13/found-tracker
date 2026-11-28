@@ -38,7 +38,8 @@ Docelowa architektura: Layered Modular Monolith wzorowany na projekcie
 | Run (dev) | `npm run dev` |
 | Build (+ typecheck) | `npm run build` (`tsc -b && vite build`) |
 | Lint | `npm run lint` |
-| Test | `npm test` (Vitest + Testing Library, bez backendu); `npm run test:watch` |
+| Test | `npm test` (Vitest + Testing Library, bez backendu); `npm run test:watch`; `npm run test:coverage` |
+| Format | `npm run format` / `npm run format:check` (Prettier: 100 kolumn, apostrofy, `;`) |
 
 ## Layout
 

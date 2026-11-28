@@ -5,7 +5,14 @@ import { Box, Button, Typography } from '@mui/material';
 export default function PocketNotFound({ name }: { name: string }) {
   const navigate = useNavigate();
   return (
-    <Box display="flex" flexDirection="column" justifyContent="center" alignItems="center" minHeight="60vh" gap={2}>
+    <Box
+      display="flex"
+      flexDirection="column"
+      justifyContent="center"
+      alignItems="center"
+      minHeight="60vh"
+      gap={2}
+    >
       <Typography variant="h5" component="h1" color="error">
         Nie znaleziono portfela „{name}”
       </Typography>

@@ -37,7 +37,9 @@ interface StatCardProps {
 const StatCard = ({ label, icon, isLoading, value, valueColor, footer }: StatCardProps) => (
   <Card sx={{ height: '100%' }}>
     <CardContent>
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 2 }}>
+      <Box
+        sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 2 }}
+      >
         <Typography variant="body2" color="text.secondary">
           {label}
         </Typography>

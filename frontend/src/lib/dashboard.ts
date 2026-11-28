@@ -58,8 +58,10 @@ export function computeDashboardTotals(
   const weightSum = withReturn.reduce((total, pocket) => total + weight(pocket), 0);
   const returnPct =
     weightSum > 0
-      ? withReturn.reduce((total, pocket) => total + weight(pocket) * toNumber(pocket.total_return_pct), 0) /
-        weightSum
+      ? withReturn.reduce(
+          (total, pocket) => total + weight(pocket) * toNumber(pocket.total_return_pct),
+          0
+        ) / weightSum
       : null;
 
   return {

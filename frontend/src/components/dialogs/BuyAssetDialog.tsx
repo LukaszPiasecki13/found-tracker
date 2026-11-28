@@ -22,7 +22,12 @@ import { useFxRate } from '../../hooks/useFxRate';
 import { useCurrencies, usePocket } from '../../hooks/usePockets';
 import { operationService } from '../../services/operationService';
 import { parseDecimalInput, tradePreview } from '../../lib/trade';
-import type { AssetOption, BondCapitalization, BondReferenceType, BondSymbol } from '../../types/api';
+import type {
+  AssetOption,
+  BondCapitalization,
+  BondReferenceType,
+  BondSymbol,
+} from '../../types/api';
 import TradeSummary from './TradeSummary';
 
 interface BuyAssetDialogProps {
@@ -121,10 +126,10 @@ const BuyAssetDialog: React.FC<BuyAssetDialogProps> = ({ open, onClose, pocketId
   // Prefill the rate with the real cross rate (asset currency -> portfolio currency); when it
   // is unknown the field stays editable and the user types the rate themselves.
   const bondCurrencyCode = currencies?.find((c) => c.id === bondCurrencyId)?.code;
-  const assetCurrencyCode =
-    assetKind === 'bond' ? bondCurrencyCode : selectedAsset?.currency.code;
+  const assetCurrencyCode = assetKind === 'bond' ? bondCurrencyCode : selectedAsset?.currency.code;
   const pocketCurrencyCode = pocket?.base_currency.code;
-  const needsRate = !!assetCurrencyCode && !!pocketCurrencyCode && assetCurrencyCode !== pocketCurrencyCode;
+  const needsRate =
+    !!assetCurrencyCode && !!pocketCurrencyCode && assetCurrencyCode !== pocketCurrencyCode;
   const {
     data: fxQuote,
     isError: isFxRateUnavailable,
@@ -281,7 +286,8 @@ const BuyAssetDialog: React.FC<BuyAssetDialogProps> = ({ open, onClose, pocketId
   };
 
   const needsCurrencyConversion = needsRate;
-  const isProcessing = createOperationMutation.isPending || isCreatingAsset || createBondMutation.isPending;
+  const isProcessing =
+    createOperationMutation.isPending || isCreatingAsset || createBondMutation.isPending;
 
   // `preview` is null until quantity, price, fee and rate are all valid numbers.
   const isSecurityValid = assetKind === 'security' && !!selectedAsset && preview !== null;
@@ -346,7 +352,12 @@ const BuyAssetDialog: React.FC<BuyAssetDialogProps> = ({ open, onClose, pocketId
                           {option.ticker} - {option.name}
                         </span>
                         {option.isFromProvider && (
-                          <Chip label="Yahoo Finance" size="small" color="primary" variant="outlined" />
+                          <Chip
+                            label="Yahoo Finance"
+                            size="small"
+                            color="primary"
+                            variant="outlined"
+                          />
                         )}
                       </Box>
                     </li>
@@ -464,7 +475,11 @@ const BuyAssetDialog: React.FC<BuyAssetDialogProps> = ({ open, onClose, pocketId
                 <Box display="flex" justifyContent="space-between" alignItems="center">
                   <Typography variant="subtitle2">Warunki obligacji</Typography>
                   {!showBondDetails && (
-                    <Button size="small" onClick={() => setShowBondDetails(true)} disabled={isProcessing}>
+                    <Button
+                      size="small"
+                      onClick={() => setShowBondDetails(true)}
+                      disabled={isProcessing}
+                    >
                       Edytuj szczegóły
                     </Button>
                   )}
@@ -474,8 +489,8 @@ const BuyAssetDialog: React.FC<BuyAssetDialogProps> = ({ open, onClose, pocketId
                   <Box sx={{ p: 2, bgcolor: 'background.default', borderRadius: 1 }}>
                     <Typography variant="body2">
                       <strong>{bondSymbol}</strong> {seriesCode} — nominał {nominalValue}, wykup{' '}
-                      {maturityDate}, stopa {firstPeriodRate || '—'}%
-                      {margin && ` + ${margin} p.p.`}, opłata za wcześniejszy wykup {redemptionFee}
+                      {maturityDate}, stopa {firstPeriodRate || '—'}%{margin && ` + ${margin} p.p.`}
+                      , opłata za wcześniejszy wykup {redemptionFee}
                     </Typography>
                   </Box>
                 ) : (
@@ -621,7 +636,9 @@ const BuyAssetDialog: React.FC<BuyAssetDialogProps> = ({ open, onClose, pocketId
                 fullWidth
                 disabled={isProcessing}
                 inputProps={{ step: '0.01', min: '0' }}
-                helperText={assetKind === 'bond' ? 'Obligacje detaliczne kupowane są po nominale' : undefined}
+                helperText={
+                  assetKind === 'bond' ? 'Obligacje detaliczne kupowane są po nominale' : undefined
+                }
               />
             </Box>
 
@@ -637,54 +654,52 @@ const BuyAssetDialog: React.FC<BuyAssetDialogProps> = ({ open, onClose, pocketId
             />
 
             {/* Currency information and conversion */}
-            {((assetKind === 'security' && selectedAsset) || (assetKind === 'bond' && bondCurrencyCode)) && pocket && (
-              <Box sx={{ p: 2, bgcolor: 'background.default', borderRadius: 1 }}>
-                <Typography variant="subtitle2" gutterBottom>
-                  Informacje o walutach
-                </Typography>
-                <Box display="flex" gap={2} alignItems="center" mb={1}>
-                  <Chip
-                    label={`Aktywo: ${assetCurrencyCode}`}
-                    size="small"
-                    color="primary"
-                  />
-                  <Chip
-                    label={`Portfel: ${pocket.base_currency.code}`}
-                    size="small"
-                    color="secondary"
-                  />
-                </Box>
-
-                {needsCurrencyConversion && (
-                  <>
-                    <Alert severity="info" sx={{ mb: 2 }}>
-                      Wymagana konwersja walut: {assetCurrencyCode} → {pocket.base_currency.code}
-                    </Alert>
-                    <TextField
-                      label={`Kurs wymiany (1 ${assetCurrencyCode} = ? ${pocket.base_currency.code})`}
-                      type="number"
-                      value={fxRate}
-                      onChange={(e) => setFxRate(e.target.value)}
-                      required
-                      fullWidth
-                      disabled={isProcessing}
-                      inputProps={{ step: '0.0001', min: '0' }}
-                      helperText={
-                        isFxRateUnavailable
-                          ? 'Brak kursu w systemie — wpisz go ręcznie'
-                          : 'Podaj aktualny kurs wymiany waluty aktywa do waluty portfela'
-                      }
-                    />
-                  </>
-                )}
-
-                {!needsCurrencyConversion && (
-                  <Typography variant="body2" color="text.secondary">
-                    Obie waluty są takie same - konwersja nie jest wymagana
+            {((assetKind === 'security' && selectedAsset) ||
+              (assetKind === 'bond' && bondCurrencyCode)) &&
+              pocket && (
+                <Box sx={{ p: 2, bgcolor: 'background.default', borderRadius: 1 }}>
+                  <Typography variant="subtitle2" gutterBottom>
+                    Informacje o walutach
                   </Typography>
-                )}
-              </Box>
-            )}
+                  <Box display="flex" gap={2} alignItems="center" mb={1}>
+                    <Chip label={`Aktywo: ${assetCurrencyCode}`} size="small" color="primary" />
+                    <Chip
+                      label={`Portfel: ${pocket.base_currency.code}`}
+                      size="small"
+                      color="secondary"
+                    />
+                  </Box>
+
+                  {needsCurrencyConversion && (
+                    <>
+                      <Alert severity="info" sx={{ mb: 2 }}>
+                        Wymagana konwersja walut: {assetCurrencyCode} → {pocket.base_currency.code}
+                      </Alert>
+                      <TextField
+                        label={`Kurs wymiany (1 ${assetCurrencyCode} = ? ${pocket.base_currency.code})`}
+                        type="number"
+                        value={fxRate}
+                        onChange={(e) => setFxRate(e.target.value)}
+                        required
+                        fullWidth
+                        disabled={isProcessing}
+                        inputProps={{ step: '0.0001', min: '0' }}
+                        helperText={
+                          isFxRateUnavailable
+                            ? 'Brak kursu w systemie — wpisz go ręcznie'
+                            : 'Podaj aktualny kurs wymiany waluty aktywa do waluty portfela'
+                        }
+                      />
+                    </>
+                  )}
+
+                  {!needsCurrencyConversion && (
+                    <Typography variant="body2" color="text.secondary">
+                      Obie waluty są takie same - konwersja nie jest wymagana
+                    </Typography>
+                  )}
+                </Box>
+              )}
 
             <TextField
               label="Data operacji"

@@ -2,7 +2,16 @@ import { describe, expect, it } from 'vitest';
 import type { OperationType } from '../types/api';
 import { getCashDirection, getOperationTypeColor, getOperationTypeLabel } from './operations';
 
-const ALL_TYPES: OperationType[] = ['buy', 'sell', 'deposit', 'withdrawal', 'dividend', 'interest', 'fee', 'split'];
+const ALL_TYPES: OperationType[] = [
+  'buy',
+  'sell',
+  'deposit',
+  'withdrawal',
+  'dividend',
+  'interest',
+  'fee',
+  'split',
+];
 
 describe('operation type metadata', () => {
   it.each(ALL_TYPES)('has a Polish label for %s', (type) => {

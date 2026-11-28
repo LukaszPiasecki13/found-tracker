@@ -32,7 +32,12 @@ const deposit: Operation = {
 
 describe('toForm', () => {
   it('turns an operation into form text, empty for missing quantity/price', () => {
-    expect(toForm(deposit)).toMatchObject({ quantity: '', price: '', amount: '1000', operationDate: '2024-03-01' });
+    expect(toForm(deposit)).toMatchObject({
+      quantity: '',
+      price: '',
+      amount: '1000',
+      operationDate: '2024-03-01',
+    });
   });
 });
 

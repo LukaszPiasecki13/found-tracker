@@ -44,9 +44,7 @@ export const usePositions = (pocketName: string) => {
       const made = fetches.current.get(pocketName) ?? 0;
       const priceChanged =
         latestSignature.current.get(pocketName) !== firstSignature.current.get(pocketName);
-      return made > 0 && made < MAX_FETCHES_PER_REFRESH && !priceChanged
-        ? POLL_INTERVAL_MS
-        : false;
+      return made > 0 && made < MAX_FETCHES_PER_REFRESH && !priceChanged ? POLL_INTERVAL_MS : false;
     },
   });
 };

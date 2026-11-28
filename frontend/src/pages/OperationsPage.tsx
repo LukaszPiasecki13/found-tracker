@@ -16,7 +16,12 @@ const OperationsPage: React.FC = () => {
         Historia transakcji ze wszystkich portfeli
       </Typography>
 
-      <OperationsTable operations={operations ?? []} isLoading={isLoading} error={error} showPocket />
+      <OperationsTable
+        operations={operations ?? []}
+        isLoading={isLoading}
+        error={error}
+        showPocket
+      />
     </Box>
   );
 };

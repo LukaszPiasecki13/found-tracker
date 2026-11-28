@@ -29,15 +29,30 @@ const pocket = (overrides: Partial<Pocket>): Pocket => ({
 describe('computeDashboardTotals', () => {
   it('sums PLN portfolios as they are', () => {
     const totals = computeDashboardTotals(
-      [pocket({ total_value: 1000, total_deposited: 800, total_profit_loss: 200, total_return_pct: 25 })],
+      [
+        pocket({
+          total_value: 1000,
+          total_deposited: 800,
+          total_profit_loss: 200,
+          total_return_pct: 25,
+        }),
+      ],
       [PLN]
     );
-    expect(totals).toMatchObject({ totalValue: 1000, totalDeposited: 800, totalProfit: 200, returnPct: 25 });
+    expect(totals).toMatchObject({
+      totalValue: 1000,
+      totalDeposited: 800,
+      totalProfit: 200,
+      returnPct: 25,
+    });
   });
 
   it('converts another base currency to PLN through the USD quotes', () => {
     // 90 EUR = 112.5 USD = 450 PLN
-    const totals = computeDashboardTotals([pocket({ base_currency: EUR, total_value: 90 })], [PLN, EUR]);
+    const totals = computeDashboardTotals(
+      [pocket({ base_currency: EUR, total_value: 90 })],
+      [PLN, EUR]
+    );
     expect(totals.totalValue).toBeCloseTo(450);
   });
 
@@ -57,11 +72,22 @@ describe('computeDashboardTotals', () => {
     const totals = computeDashboardTotals(
       [
         pocket({ id: 1, total_value: 1000, total_deposited: 1000, total_profit_loss: 0 }),
-        pocket({ id: 2, total_value: null, total_deposited: 500, total_profit_loss: null, rate_missing: true }),
+        pocket({
+          id: 2,
+          total_value: null,
+          total_deposited: 500,
+          total_profit_loss: null,
+          rate_missing: true,
+        }),
       ],
       [PLN]
     );
-    expect(totals).toMatchObject({ totalValue: 1000, totalDeposited: 1000, unvaluedCount: 1, portfolioCount: 2 });
+    expect(totals).toMatchObject({
+      totalValue: 1000,
+      totalDeposited: 1000,
+      unvaluedCount: 1,
+      portfolioCount: 2,
+    });
   });
 
   it('uses the cash balance of a portfolio without a valuation', () => {
@@ -70,7 +96,12 @@ describe('computeDashboardTotals', () => {
 
   it('reports a missing PLN rate instead of producing wrong sums', () => {
     const totals = computeDashboardTotals([pocket({ total_value: 1000 })], [EUR]);
-    expect(totals).toMatchObject({ isRateUnavailable: true, totalValue: 0, returnPct: null, portfolioCount: 1 });
+    expect(totals).toMatchObject({
+      isRateUnavailable: true,
+      totalValue: 0,
+      returnPct: null,
+      portfolioCount: 1,
+    });
   });
 
   it('is empty while data loads', () => {

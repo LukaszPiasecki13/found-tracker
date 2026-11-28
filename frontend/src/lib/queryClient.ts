@@ -33,5 +33,7 @@ const PORTFOLIO_DATA_KEYS = [
 
 export const invalidatePortfolioData = (queryClient: QueryClient): Promise<void[]> =>
   Promise.all(
-    PORTFOLIO_DATA_KEYS.map((queryKey) => queryClient.invalidateQueries({ queryKey: [...queryKey] }))
+    PORTFOLIO_DATA_KEYS.map((queryKey) =>
+      queryClient.invalidateQueries({ queryKey: [...queryKey] })
+    )
   );

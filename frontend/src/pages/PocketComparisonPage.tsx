@@ -56,7 +56,10 @@ const PocketComparisonPage: React.FC = () => {
 
   // A portfolio keeps one color: the same on its checkbox and on every chart line.
   const colorByName = useMemo(
-    () => new Map((pockets ?? []).map((pocket, i) => [pocket.name, CHART_COLORS[i % CHART_COLORS.length]])),
+    () =>
+      new Map(
+        (pockets ?? []).map((pocket, i) => [pocket.name, CHART_COLORS[i % CHART_COLORS.length]])
+      ),
     [pockets]
   );
   const selectedPockets = useMemo(
@@ -65,7 +68,8 @@ const PocketComparisonPage: React.FC = () => {
   );
 
   // Benchmarks are common to all portfolios: fetched with the first one only.
-  const benchmarksParam = selectedBenchmarks.length > 0 ? JSON.stringify(selectedBenchmarks) : undefined;
+  const benchmarksParam =
+    selectedBenchmarks.length > 0 ? JSON.stringify(selectedBenchmarks) : undefined;
   const results = useManyPocketVectors(
     selectedPockets.map((pocket, i) => ({
       pocketName: pocket.name,
@@ -100,7 +104,9 @@ const PocketComparisonPage: React.FC = () => {
       valueSeries.push({ key, dates, values: vectors?.pocket_value_vector ?? [] });
       profitSeries.push({ key, dates, values: vectors?.profit_vector ?? [] });
       const baseDate = firstPositiveDate(vectors?.date, vectors?.pocket_value_vector);
-      baseDates.push(`${pocket.name}: ${baseDate ? formatDate(baseDate) : 'brak wartości w zakresie'}`);
+      baseDates.push(
+        `${pocket.name}: ${baseDate ? formatDate(baseDate) : 'brak wartości w zakresie'}`
+      );
     });
 
     // Benchmark vectors are aligned with the first portfolio's dates.
@@ -138,7 +144,14 @@ const PocketComparisonPage: React.FC = () => {
 
   if (pocketsError) {
     return (
-      <Box display="flex" flexDirection="column" justifyContent="center" alignItems="center" minHeight="60vh" gap={2}>
+      <Box
+        display="flex"
+        flexDirection="column"
+        justifyContent="center"
+        alignItems="center"
+        minHeight="60vh"
+        gap={2}
+      >
         <Typography variant="h5" color="error">
           Błąd podczas ładowania portfeli: {getErrorMessage(pocketsError)}
         </Typography>
@@ -180,7 +193,9 @@ const PocketComparisonPage: React.FC = () => {
                 control={
                   <Checkbox
                     checked={isSelected}
-                    onChange={() => setSelectedNames((prev) => toggle(prev, pocket.name, MAX_POCKETS))}
+                    onChange={() =>
+                      setSelectedNames((prev) => toggle(prev, pocket.name, MAX_POCKETS))
+                    }
                     disabled={!isSelected && selectedNames.length >= MAX_POCKETS}
                     sx={{ color, '&.Mui-checked': { color } }}
                   />
@@ -205,7 +220,9 @@ const PocketComparisonPage: React.FC = () => {
                 control={
                   <Checkbox
                     checked={isSelected}
-                    onChange={() => setSelectedBenchmarks((prev) => toggle(prev, key, MAX_BENCHMARKS))}
+                    onChange={() =>
+                      setSelectedBenchmarks((prev) => toggle(prev, key, MAX_BENCHMARKS))
+                    }
                     disabled={!isSelected && selectedBenchmarks.length >= MAX_BENCHMARKS}
                   />
                 }

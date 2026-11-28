@@ -91,8 +91,15 @@ export default function Sidebar({
         onClick={closeDrawer}
         sx={{ ...itemSx, justifyContent: compact ? 'center' : 'flex-start' }}
       >
-        <ListItemIcon sx={{ minWidth: 0, color: 'inherit', opacity: 0.7 }}>{item.icon}</ListItemIcon>
-        {!compact && <ListItemText primary={item.label} slotProps={{ primary: { variant: 'body2', fontWeight: 'inherit' } }} />}
+        <ListItemIcon sx={{ minWidth: 0, color: 'inherit', opacity: 0.7 }}>
+          {item.icon}
+        </ListItemIcon>
+        {!compact && (
+          <ListItemText
+            primary={item.label}
+            slotProps={{ primary: { variant: 'body2', fontWeight: 'inherit' } }}
+          />
+        )}
       </ListItemButton>
     );
     return compact ? (
@@ -111,7 +118,14 @@ export default function Sidebar({
           <Typography
             variant="caption"
             color="text.secondary"
-            sx={{ display: 'block', px: 1.5, py: 1, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' }}
+            sx={{
+              display: 'block',
+              px: 1.5,
+              py: 1,
+              fontWeight: 600,
+              textTransform: 'uppercase',
+              letterSpacing: '0.05em',
+            }}
           >
             Nawigacja
           </Typography>
@@ -135,7 +149,10 @@ export default function Sidebar({
                 <ListItemIcon sx={{ minWidth: 0, color: 'inherit', opacity: 0.7 }}>
                   <PocketIcon />
                 </ListItemIcon>
-                <ListItemText primary="Moje portfele" slotProps={{ primary: { variant: 'body2' } }} />
+                <ListItemText
+                  primary="Moje portfele"
+                  slotProps={{ primary: { variant: 'body2' } }}
+                />
                 {pocketsOpen ? <ExpandLess /> : <ExpandMore />}
               </ListItemButton>
             </ListItem>
@@ -154,7 +171,8 @@ export default function Sidebar({
                 {pockets?.map((p) => {
                   const path = pocketPath(p.name);
                   // Also selected on the portfolio's sub-pages (history, charts).
-                  const isSelected = location.pathname === path || location.pathname.startsWith(`${path}/`);
+                  const isSelected =
+                    location.pathname === path || location.pathname.startsWith(`${path}/`);
                   return (
                     <ListItem key={p.id} disablePadding>
                       <ListItemButton
@@ -164,7 +182,12 @@ export default function Sidebar({
                         selected={isSelected}
                         sx={{ ...itemSx, pl: 6 }}
                       >
-                        <ListItemText primary={p.name} slotProps={{ primary: { variant: 'body2', fontWeight: 'inherit', noWrap: true } }} />
+                        <ListItemText
+                          primary={p.name}
+                          slotProps={{
+                            primary: { variant: 'body2', fontWeight: 'inherit', noWrap: true },
+                          }}
+                        />
                       </ListItemButton>
                     </ListItem>
                   );

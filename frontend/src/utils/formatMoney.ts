@@ -50,7 +50,10 @@ export function formatMoney(
 }
 
 /** Plain number with a fixed number of decimals, Polish separators. */
-export function formatNumber(value: number | string | null | undefined, fractionDigits = 2): string {
+export function formatNumber(
+  value: number | string | null | undefined,
+  fractionDigits = 2
+): string {
   const amount = toNumber(value);
   if (amount == null) return NO_VALUE;
   return numberFormatter({

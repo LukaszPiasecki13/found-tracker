@@ -25,7 +25,8 @@ export default function DashboardPage() {
       )}
       {totals.unvaluedCount > 0 && (
         <Alert severity="warning" sx={{ mb: 2 }}>
-          Liczba portfeli z pozycjami bez kursu waluty: {totals.unvaluedCount} — nie są wliczone do sum poniżej.
+          Liczba portfeli z pozycjami bez kursu waluty: {totals.unvaluedCount} — nie są wliczone do
+          sum poniżej.
         </Alert>
       )}
 

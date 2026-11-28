@@ -5,25 +5,32 @@ import SellAssetDialog from './SellAssetDialog';
 import { operationService } from '../../services/operationService';
 import { pocketService } from '../../services/pocketService';
 import { fxRateService } from '../../services/fxRateService';
+import {
+  asset,
+  currency,
+  operation,
+  pocket as pocketFixture,
+  position as positionFixture,
+} from '../../test/factories';
 import { renderWithProviders } from '../../test/render';
-import type { Pocket, Position } from '../../types/api';
+import { enter } from '../../test/user';
 
 vi.mock('../../services/operationService');
 vi.mock('../../services/pocketService');
 vi.mock('../../services/fxRateService');
 
-const pln = { id: 1, code: 'PLN', exchange_rate: 4, base_currency_id: null };
-const usd = { id: 2, code: 'USD', exchange_rate: 1, base_currency_id: null };
+const pln = currency({ id: 1, code: 'PLN', exchange_rate: 4 });
+const usd = currency({ id: 2, code: 'USD', exchange_rate: 1 });
 
-const pocket = { id: 10, name: 'IKE', base_currency: pln } as Pocket;
+const pocket = pocketFixture({ id: 10, name: 'IKE', base_currency: pln });
 
-const position = {
+const position = positionFixture({
   id: 5,
   asset_id: 3,
   quantity: 10,
   average_buy_price: 90,
-  asset: { id: 3, ticker: 'AAPL', name: 'Apple', currency: usd, current_price: 100 },
-} as Position;
+  asset: asset({ id: 3, ticker: 'AAPL', name: 'Apple', currency: usd, current_price: 100 }),
+});
 
 const open = async () => {
   vi.mocked(pocketService.getPocket).mockResolvedValue(pocket);
@@ -33,15 +40,16 @@ const open = async () => {
     rate: 4,
     via: 'direct',
   });
-  renderWithProviders(<SellAssetDialog open onClose={vi.fn()} pocketId={10} positions={[position]} />);
+  renderWithProviders(
+    <SellAssetDialog open onClose={vi.fn()} pocketId={10} positions={[position]} />
+  );
 
   // MUI is a combobox, and appends "*" to the label of a required field.
   await userEvent.click(screen.getByRole('combobox', { name: /Wybierz pozycję/ }));
   await userEvent.click(await screen.findByRole('option', { name: /AAPL/ }));
-  await userEvent.type(screen.getByLabelText(/^Ilość/), '10');
-  await userEvent.type(screen.getByLabelText(/Cena za jednostkę/), '100');
-  await userEvent.clear(screen.getByLabelText(/Prowizja/));
-  await userEvent.type(screen.getByLabelText(/Prowizja/), '5');
+  await enter(screen.getByLabelText(/^Ilość/), '10');
+  await enter(screen.getByLabelText(/Cena za jednostkę/), '100');
+  await enter(screen.getByLabelText(/Prowizja/), '5');
 };
 
 describe('SellAssetDialog', () => {
@@ -52,7 +60,7 @@ describe('SellAssetDialog', () => {
   });
 
   it('books the amount in the asset currency, like quantity, price and fee', async () => {
-    vi.mocked(operationService.createOperation).mockResolvedValue({} as never);
+    vi.mocked(operationService.createOperation).mockResolvedValue(operation());
     await open();
     await screen.findByTestId('trade-total');
 
@@ -75,8 +83,7 @@ describe('SellAssetDialog', () => {
   it('blocks selling more than held, without a blocking alert()', async () => {
     const alert = vi.spyOn(window, 'alert').mockImplementation(() => undefined);
     await open();
-    await userEvent.clear(screen.getByLabelText(/^Ilość/));
-    await userEvent.type(screen.getByLabelText(/^Ilość/), '11');
+    await enter(screen.getByLabelText(/^Ilość/), '11');
 
     expect(screen.getByText('Nie możesz sprzedać więcej niż posiadasz')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sprzedaj' })).toBeDisabled();
@@ -85,7 +92,9 @@ describe('SellAssetDialog', () => {
 
   it('cannot be submitted before every field is valid', async () => {
     vi.mocked(pocketService.getPocket).mockResolvedValue(pocket);
-    renderWithProviders(<SellAssetDialog open onClose={vi.fn()} pocketId={10} positions={[position]} />);
+    renderWithProviders(
+      <SellAssetDialog open onClose={vi.fn()} pocketId={10} positions={[position]} />
+    );
     expect(screen.getByRole('button', { name: 'Sprzedaj' })).toBeDisabled();
   });
 });

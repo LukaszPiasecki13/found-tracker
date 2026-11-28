@@ -35,14 +35,12 @@ const presets: Preset[] = [
 const presetStart = (preset: Preset): string => {
   if (preset.fixedStart) return preset.fixedStart;
   if (preset.months === 0) return dayjs().startOf('year').format('YYYY-MM-DD');
-  return dayjs().subtract(preset.months ?? 0, 'month').format('YYYY-MM-DD');
+  return dayjs()
+    .subtract(preset.months ?? 0, 'month')
+    .format('YYYY-MM-DD');
 };
 
-const DateRangePicker: React.FC<DateRangePickerProps> = ({
-  startDate,
-  endDate,
-  onDateChange,
-}) => {
+const DateRangePicker: React.FC<DateRangePickerProps> = ({ startDate, endDate, onDateChange }) => {
   const handlePreset = (preset: Preset) => {
     onDateChange(presetStart(preset), dayjs().format('YYYY-MM-DD'));
   };

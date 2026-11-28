@@ -31,7 +31,11 @@ export default function ConfirmDialog({
   onCancel,
 }: ConfirmDialogProps) {
   return (
-    <Dialog open={open} onClose={isPending ? undefined : onCancel} aria-labelledby="confirm-dialog-title">
+    <Dialog
+      open={open}
+      onClose={isPending ? undefined : onCancel}
+      aria-labelledby="confirm-dialog-title"
+    >
       <DialogTitle id="confirm-dialog-title">{title}</DialogTitle>
       <DialogContent>
         <DialogContentText>{message}</DialogContentText>

@@ -2,9 +2,8 @@ import '@testing-library/jest-dom/vitest';
 import { afterEach } from 'vitest';
 import { cleanup, configure } from '@testing-library/react';
 
-// MUI dialogs, transitions and large component trees are slow in jsdom, more so when
-// test files run in parallel: give async queries room instead of making tests flaky.
-configure({ asyncUtilTimeout: 4000 });
+// MUI dialogs and transitions are slow in jsdom when test files run in parallel.
+configure({ asyncUtilTimeout: 3000 });
 
 afterEach(() => {
   cleanup();

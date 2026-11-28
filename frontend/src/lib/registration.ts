@@ -9,7 +9,11 @@ export interface RegistrationForm {
 export type RegistrationErrors = Partial<Record<keyof RegistrationForm, string>>;
 
 /** Shape-only checks; the backend decides the rest (taken e-mail, password limits). */
-export function validateRegistration({ email, password, confirmPassword }: RegistrationForm): RegistrationErrors {
+export function validateRegistration({
+  email,
+  password,
+  confirmPassword,
+}: RegistrationForm): RegistrationErrors {
   const errors: RegistrationErrors = {};
   if (!email.trim()) {
     errors.email = 'Email jest wymagany';

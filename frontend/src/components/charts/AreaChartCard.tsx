@@ -42,7 +42,12 @@ const AreaChartCard: React.FC<AreaChartCardProps> = ({
     <ResponsiveContainer width="100%" height="100%">
       <AreaChart data={[...data]} margin={{ top: 5, right: 10, left: 0, bottom: 5 }}>
         <CartesianGrid strokeDasharray="3 3" stroke={GRID_STROKE} />
-        <XAxis dataKey="date" tick={{ fontSize: 11 }} tickFormatter={formatAxisMonth} interval="preserveStartEnd" />
+        <XAxis
+          dataKey="date"
+          tick={{ fontSize: 11 }}
+          tickFormatter={formatAxisMonth}
+          interval="preserveStartEnd"
+        />
         <YAxis tick={{ fontSize: 11 }} tickFormatter={formatCompact} width={60} />
         <Tooltip
           formatter={(value: unknown) => tooltipValue(value, currency)}

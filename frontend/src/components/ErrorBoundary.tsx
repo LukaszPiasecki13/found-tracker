@@ -83,7 +83,10 @@ class ErrorBoundary extends Component<Props, State> {
                 Spróbuj ponownie
               </Button>
             )}
-            <Button variant={isApp ? 'contained' : 'outlined'} onClick={() => window.location.assign('/')}>
+            <Button
+              variant={isApp ? 'contained' : 'outlined'}
+              onClick={() => window.location.assign('/')}
+            >
               Wróć do strony głównej
             </Button>
           </Box>

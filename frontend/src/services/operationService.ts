@@ -74,7 +74,11 @@ export const operationService = {
     return [...localAssets, ...providerAssets];
   },
 
-  async createAssetFromYahoo(ticker: string, assetClassId?: number, currencyId?: number): Promise<Asset> {
+  async createAssetFromYahoo(
+    ticker: string,
+    assetClassId?: number,
+    currencyId?: number
+  ): Promise<Asset> {
     const response = await api.post<Asset>('/assets/create-from-yahoo', {
       ticker,
       asset_class_id: assetClassId,

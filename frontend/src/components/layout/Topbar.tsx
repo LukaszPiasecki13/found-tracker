@@ -60,7 +60,12 @@ export default function Topbar({
             {collapsed ? <ChevronRightIcon /> : <ChevronLeftIcon />}
           </IconButton>
           <Box sx={{ minWidth: 0 }}>
-            <Typography variant="h6" component="h1" noWrap sx={{ fontWeight: 600, lineHeight: 1.3 }}>
+            <Typography
+              variant="h6"
+              component="h1"
+              noWrap
+              sx={{ fontWeight: 600, lineHeight: 1.3 }}
+            >
               FundTracker
             </Typography>
             <Typography

@@ -31,7 +31,12 @@ interface SellAssetDialogProps {
 
 const today = () => dayjs().format('YYYY-MM-DD');
 
-const SellAssetDialog: React.FC<SellAssetDialogProps> = ({ open, onClose, pocketId, positions }) => {
+const SellAssetDialog: React.FC<SellAssetDialogProps> = ({
+  open,
+  onClose,
+  pocketId,
+  positions,
+}) => {
   const [selectedPositionId, setSelectedPositionId] = useState<number | ''>('');
   const [quantity, setQuantity] = useState('');
   const [price, setPrice] = useState('');
@@ -50,12 +55,16 @@ const SellAssetDialog: React.FC<SellAssetDialogProps> = ({ open, onClose, pocket
   // is unknown the field stays editable and the user types the rate themselves.
   const assetCurrencyCode = selectedPosition?.asset.currency.code;
   const pocketCurrencyCode = pocket?.base_currency.code;
-  const needsRate = !!assetCurrencyCode && !!pocketCurrencyCode && assetCurrencyCode !== pocketCurrencyCode;
+  const needsRate =
+    !!assetCurrencyCode && !!pocketCurrencyCode && assetCurrencyCode !== pocketCurrencyCode;
   const {
     data: fxQuote,
     isError: isFxRateUnavailable,
     isLoading: isFxRateLoading,
-  } = useFxRate(needsRate ? assetCurrencyCode : undefined, needsRate ? pocketCurrencyCode : undefined);
+  } = useFxRate(
+    needsRate ? assetCurrencyCode : undefined,
+    needsRate ? pocketCurrencyCode : undefined
+  );
 
   useEffect(() => {
     if (!needsRate) {
@@ -71,9 +80,12 @@ const SellAssetDialog: React.FC<SellAssetDialogProps> = ({ open, onClose, pocket
 
   const quantityValue = parseDecimalInput(quantity);
   const exceedsHolding =
-    selectedPosition !== undefined && quantityValue !== null && quantityValue > selectedPosition.quantity;
+    selectedPosition !== undefined &&
+    quantityValue !== null &&
+    quantityValue > selectedPosition.quantity;
   const preview = tradePreview('sell', { quantity, price, fee, fxRate });
-  const canSubmit = !!selectedPosition && preview !== null && !exceedsHolding && !isPending && !isFxRateLoading;
+  const canSubmit =
+    !!selectedPosition && preview !== null && !exceedsHolding && !isPending && !isFxRateLoading;
 
   const handleClose = () => {
     setSelectedPositionId('');
@@ -130,7 +142,8 @@ const SellAssetDialog: React.FC<SellAssetDialogProps> = ({ open, onClose, pocket
             >
               {positions.map((position) => (
                 <MenuItem key={position.id} value={position.id}>
-                  {position.asset.ticker} - {position.asset.name} (dostępne: {formatQuantity(position.quantity)})
+                  {position.asset.ticker} - {position.asset.name} (dostępne:{' '}
+                  {formatQuantity(position.quantity)})
                 </MenuItem>
               ))}
             </TextField>
@@ -142,11 +155,23 @@ const SellAssetDialog: React.FC<SellAssetDialogProps> = ({ open, onClose, pocket
                 </Typography>
                 <Typography variant="body2">
                   Średnia cena zakupu:{' '}
-                  <strong>{formatMoney(selectedPosition.average_buy_price, selectedPosition.asset.currency.code, 'code')}</strong>
+                  <strong>
+                    {formatMoney(
+                      selectedPosition.average_buy_price,
+                      selectedPosition.asset.currency.code,
+                      'code'
+                    )}
+                  </strong>
                 </Typography>
                 <Typography variant="body2">
                   Aktualna cena:{' '}
-                  <strong>{formatMoney(selectedPosition.asset.current_price, selectedPosition.asset.currency.code, 'code')}</strong>
+                  <strong>
+                    {formatMoney(
+                      selectedPosition.asset.current_price,
+                      selectedPosition.asset.currency.code,
+                      'code'
+                    )}
+                  </strong>
                 </Typography>
               </Box>
             )}
@@ -161,7 +186,9 @@ const SellAssetDialog: React.FC<SellAssetDialogProps> = ({ open, onClose, pocket
                 fullWidth
                 disabled={isPending || !selectedPosition}
                 error={exceedsHolding}
-                slotProps={{ htmlInput: { step: 'any', min: '0', max: selectedPosition?.quantity } }}
+                slotProps={{
+                  htmlInput: { step: 'any', min: '0', max: selectedPosition?.quantity },
+                }}
                 helperText={
                   exceedsHolding
                     ? 'Nie możesz sprzedać więcej niż posiadasz'
