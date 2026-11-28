@@ -23,6 +23,22 @@ export interface Asset {
   updated_at: string;
 }
 
+// One hit of `GET /assets/search-yahoo` from the market data provider: not stored yet.
+export interface ProviderSearchResult {
+  symbol?: string;
+  name?: string;
+  type?: string;
+  currency?: string;
+  exchange?: string;
+  sector?: string;
+}
+
+// An asset search result. A provider hit has no id yet (`id === -1`) and is created
+// with `POST /assets/create-from-yahoo` before it can be bought.
+export interface AssetOption extends Asset {
+  isFromProvider: boolean;
+}
+
 // The eight current Polish retail treasury bond series.
 export type BondSymbol = 'OTS' | 'ROR' | 'DOR' | 'TOS' | 'COI' | 'EDO' | 'ROS' | 'ROD';
 export type BondCapitalization = 'none' | 'monthly' | 'annual';
@@ -196,14 +212,6 @@ export interface LoginResponse {
 export interface RegisterRequest {
   email: string;
   password: string;
-}
-
-export interface TokenRefreshRequest {
-  refresh: string;
-}
-
-export interface TokenRefreshResponse {
-  access: string;
 }
 
 // Request Types

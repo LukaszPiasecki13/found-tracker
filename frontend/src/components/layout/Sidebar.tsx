@@ -13,16 +13,15 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material';
-import {
-  AccountBalance as PocketIcon,
-  AccountBalanceWallet as AccountIcon,
-  CompareArrows as CompareIcon,
-  Dashboard as DashboardIcon,
-  ExpandLess,
-  ExpandMore,
-  SwapHoriz as OperationsIcon,
-} from '@mui/icons-material';
+import PocketIcon from '@mui/icons-material/AccountBalance';
+import AccountIcon from '@mui/icons-material/AccountBalanceWallet';
+import CompareIcon from '@mui/icons-material/CompareArrows';
+import DashboardIcon from '@mui/icons-material/Dashboard';
+import ExpandLess from '@mui/icons-material/ExpandLess';
+import ExpandMore from '@mui/icons-material/ExpandMore';
+import OperationsIcon from '@mui/icons-material/SwapHoriz';
 import { usePockets } from '../../hooks/usePockets';
+import { pocketPath } from '../../lib/routes';
 import { TOPBAR_HEIGHT } from './Topbar';
 import UserMenu from './UserMenu';
 
@@ -128,7 +127,11 @@ export default function Sidebar({
         {!compact && (
           <List disablePadding sx={{ mt: 2 }}>
             <ListItem disablePadding>
-              <ListItemButton onClick={() => setPocketsOpen(!pocketsOpen)} sx={itemSx}>
+              <ListItemButton
+                onClick={() => setPocketsOpen((open) => !open)}
+                aria-expanded={pocketsOpen}
+                sx={itemSx}
+              >
                 <ListItemIcon sx={{ minWidth: 0, color: 'inherit', opacity: 0.7 }}>
                   <PocketIcon />
                 </ListItemIcon>
@@ -149,14 +152,16 @@ export default function Sidebar({
                   </ListItem>
                 )}
                 {pockets?.map((p) => {
-                  const path = `/pockets/${encodeURIComponent(p.name)}`;
+                  const path = pocketPath(p.name);
+                  // Also selected on the portfolio's sub-pages (history, charts).
+                  const isSelected = location.pathname === path || location.pathname.startsWith(`${path}/`);
                   return (
                     <ListItem key={p.id} disablePadding>
                       <ListItemButton
                         component={RouterLink}
                         to={path}
                         onClick={closeDrawer}
-                        selected={location.pathname === path}
+                        selected={isSelected}
                         sx={{ ...itemSx, pl: 6 }}
                       >
                         <ListItemText primary={p.name} slotProps={{ primary: { variant: 'body2', fontWeight: 'inherit', noWrap: true } }} />

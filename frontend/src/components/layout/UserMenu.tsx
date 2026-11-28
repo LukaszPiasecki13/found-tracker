@@ -10,7 +10,8 @@ import {
   MenuItem,
   Typography,
 } from '@mui/material';
-import { Logout as LogoutIcon, Settings as SettingsIcon } from '@mui/icons-material';
+import LogoutIcon from '@mui/icons-material/Logout';
+import SettingsIcon from '@mui/icons-material/Settings';
 import { useAuth } from '../../contexts/AuthContext';
 
 interface UserMenuProps {

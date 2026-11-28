@@ -10,94 +10,25 @@ import {
   CircularProgress,
   Typography,
 } from '@mui/material';
-import dayjs from 'dayjs';
 import { useUpdateOperation } from '../../hooks/useOperations';
 import { getOperationTypeLabel } from '../../lib/operations';
-import type { Operation, UpdateOperationRequest } from '../../types/api';
+import { buildChanges, isOperationFormValid, operationFields, toForm } from '../../lib/operationForm';
+import type { OperationForm } from '../../lib/operationForm';
+import type { Operation } from '../../types/api';
 
 interface EditOperationDialogProps {
   operation: Operation;
   onClose: () => void;
 }
 
-interface OperationForm {
-  quantity: string;
-  price: string;
-  amount: string;
-  fee: string;
-  fxRate: string;
-  operationDate: string;
-  notes: string;
-}
-
-// Which fields the ledger reads for each type (see `OperationValidator` in the backend domain).
-const TRADE_TYPES = ['buy', 'sell'];
-const AMOUNT_TYPES = ['deposit', 'withdrawal', 'dividend', 'interest', 'fee'];
-const FX_TYPES = ['buy', 'sell', 'dividend'];
-
-const toForm = (operation: Operation): OperationForm => ({
-  quantity: operation.quantity != null ? String(operation.quantity) : '',
-  price: operation.price != null ? String(operation.price) : '',
-  amount: String(operation.amount),
-  fee: String(operation.fee),
-  fxRate: String(operation.fx_rate),
-  operationDate: dayjs(operation.operation_date).format('YYYY-MM-DD'),
-  notes: operation.notes ?? '',
-});
-
-const isPositive = (value: string) => value !== '' && Number(value) > 0;
-const isNonNegative = (value: string) => value !== '' && Number(value) >= 0;
-
-// Sends only the fields that differ from the stored operation (PATCH).
-const buildChanges = (
-  operation: Operation,
-  form: OperationForm
-): UpdateOperationRequest => {
-  const changes: UpdateOperationRequest = {};
-  const isTrade = TRADE_TYPES.includes(operation.operation_type);
-  const hasAmount = AMOUNT_TYPES.includes(operation.operation_type);
-  const hasFx = FX_TYPES.includes(operation.operation_type);
-
-  if (isTrade && Number(form.quantity) !== operation.quantity) {
-    changes.quantity = Number(form.quantity);
-  }
-  if (isTrade && Number(form.price) !== operation.price) {
-    changes.price = Number(form.price);
-  }
-  if (hasAmount && Number(form.amount) !== operation.amount) {
-    changes.amount = Number(form.amount);
-  }
-  if (Number(form.fee) !== operation.fee) {
-    changes.fee = Number(form.fee);
-  }
-  if (hasFx && Number(form.fxRate) !== operation.fx_rate) {
-    changes.fx_rate = Number(form.fxRate);
-  }
-  if (form.notes !== (operation.notes ?? '')) {
-    changes.notes = form.notes;
-  }
-  if (form.operationDate !== dayjs(operation.operation_date).format('YYYY-MM-DD')) {
-    changes.operation_date = form.operationDate;
-  }
-  return changes;
-};
-
 // Mounted only while open, so the form starts from the current operation on every opening.
 const EditOperationDialog: React.FC<EditOperationDialogProps> = ({ operation, onClose }) => {
   const [form, setForm] = useState<OperationForm>(() => toForm(operation));
   const updateOperationMutation = useUpdateOperation();
 
-  const isTrade = TRADE_TYPES.includes(operation.operation_type);
-  const hasAmount = AMOUNT_TYPES.includes(operation.operation_type);
-  const hasFx = FX_TYPES.includes(operation.operation_type);
+  const { isTrade, hasAmount, hasFx } = operationFields(operation.operation_type);
   const isPending = updateOperationMutation.isPending;
-
-  const isValid =
-    form.operationDate !== '' &&
-    isNonNegative(form.fee) &&
-    (!isTrade || (isPositive(form.quantity) && isPositive(form.price))) &&
-    (!hasAmount || isPositive(form.amount)) &&
-    (!hasFx || isPositive(form.fxRate));
+  const isValid = isOperationFormValid(operation.operation_type, form);
 
   const updateField =
     (field: keyof OperationForm) =>

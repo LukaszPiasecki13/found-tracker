@@ -5,15 +5,15 @@
 
 /**
  * Filter a series of stacks (assets, asset_classes) to keep only those
- * with a maximum value > 0 across the entire range.
- * Removes stacks that are zero throughout.
+ * with at least one value > 0 across the entire range.
  *
  * @param series - Record mapping stack names to value arrays
- * @returns Array of keys (stack names) that have at least one non-zero value
+ * @returns Array of keys (stack names) that have at least one positive value
  */
 export function dropZeroSeries(series: Record<string, number[]>): string[] {
+  // `some` instead of `Math.max(...values)`: no argument-count limit on long ranges.
   return Object.entries(series)
-    .filter(([, values]) => Math.max(...values) > 0)
+    .filter(([, values]) => values.some((value) => value > 0))
     .map(([key]) => key);
 }
 
@@ -21,7 +21,7 @@ export function dropZeroSeries(series: Record<string, number[]>): string[] {
  * Build pie chart slices from portfolio positions and free cash.
  * Each position becomes a slice, plus optional "Cash" slice from free cash.
  *
- * @param positions - Position data { [key: string]: number } mapping asset/class names to values
+ * @param positions - Position data mapping asset/class names to values
  * @param lastFreeCash - Last value from free_cash_vector (portfolio cash balance)
  * @returns Array of slices with name and value, where sum equals portfolio value
  */
@@ -38,33 +38,30 @@ export function pieSlices(
     }
   }
 
-  // Add cash slice if it's positive
   if (lastFreeCash > 0) {
-    slices.push({ name: "Gotówka", value: lastFreeCash });
+    slices.push({ name: 'Gotówka', value: lastFreeCash });
   }
 
   return slices;
 }
 
 /**
- * Calculate return percentage from profit and deposits.
- * Points where deposits <= 0 return null (drawn as gaps in the chart).
+ * Return percentage from profit and net deposits, per day.
+ * A day with deposits <= 0 or without a matching deposit value is null (a gap in
+ * the chart). Vectors of different lengths never throw: one malformed answer must not
+ * take the whole page down.
  *
  * @param profit - Array of profit values
  * @param deposits - Array of net deposit values
- * @returns Array of return percentages (null where deposits <= 0)
+ * @returns Array of return percentages, as long as `profit`
  */
 export function returnPercent(
   profit: number[],
   deposits: number[]
 ): (number | null)[] {
-  if (profit.length !== deposits.length) {
-    throw new Error("profit and deposits arrays must have same length");
-  }
-
   return profit.map((p, idx) => {
     const d = deposits[idx];
-    if (d <= 0) return null; // Gap in the chart for non-positive deposits
+    if (d == null || d <= 0 || p == null) return null;
     return (p / d) * 100;
   });
 }

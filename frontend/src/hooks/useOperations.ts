@@ -1,8 +1,8 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useSnackbar } from 'notistack';
 import { operationService } from '../services/operationService';
 import type { CreateOperationRequest, UpdateOperationRequest } from '../types/api';
-import { getErrorMessage } from '../lib/api';
+import { invalidatePortfolioData } from '../lib/queryClient';
+import { useNotify } from './useNotify';
 
 export const useOperations = (pocketName?: string) => {
   return useQuery({
@@ -11,62 +11,48 @@ export const useOperations = (pocketName?: string) => {
   });
 };
 
+// Every write rebuilds the ledger on the server: positions, totals and every chart
+// vector are stale afterwards, not only the operations list.
 export const useCreateOperation = () => {
   const queryClient = useQueryClient();
-  const { enqueueSnackbar } = useSnackbar();
+  const notify = useNotify();
 
   return useMutation({
     mutationFn: (data: CreateOperationRequest) => operationService.createOperation(data),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['operations'] });
-      queryClient.invalidateQueries({ queryKey: ['positions'] });
-      queryClient.invalidateQueries({ queryKey: ['pockets'] });
-      enqueueSnackbar('Operacja wykonana pomyślnie', { variant: 'success' });
+      void invalidatePortfolioData(queryClient);
+      notify.success('Operacja wykonana pomyślnie');
     },
-    onError: (error) => {
-      const message = getErrorMessage(error);
-      enqueueSnackbar(message, { variant: 'error' });
-    },
+    onError: notify.error,
   });
 };
 
 export const useUpdateOperation = () => {
   const queryClient = useQueryClient();
-  const { enqueueSnackbar } = useSnackbar();
+  const notify = useNotify();
 
   return useMutation({
     mutationFn: ({ id, data }: { id: number; data: UpdateOperationRequest }) =>
       operationService.updateOperation(id, data),
     onSuccess: () => {
-      // The ledger is rebuilt server-side, so every valued view is stale.
-      queryClient.invalidateQueries({ queryKey: ['operations'] });
-      queryClient.invalidateQueries({ queryKey: ['positions'] });
-      queryClient.invalidateQueries({ queryKey: ['pockets'] });
-      enqueueSnackbar('Operacja zaktualizowana pomyślnie', { variant: 'success' });
+      void invalidatePortfolioData(queryClient);
+      notify.success('Operacja zaktualizowana pomyślnie');
     },
-    onError: (error) => {
-      const message = getErrorMessage(error);
-      enqueueSnackbar(message, { variant: 'error' });
-    },
+    onError: notify.error,
   });
 };
 
 export const useDeleteOperation = () => {
   const queryClient = useQueryClient();
-  const { enqueueSnackbar } = useSnackbar();
+  const notify = useNotify();
 
   return useMutation({
     mutationFn: (id: number) => operationService.deleteOperation(id),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['operations'] });
-      queryClient.invalidateQueries({ queryKey: ['positions'] });
-      queryClient.invalidateQueries({ queryKey: ['pockets'] });
-      enqueueSnackbar('Operacja usunięta pomyślnie', { variant: 'success' });
+      void invalidatePortfolioData(queryClient);
+      notify.success('Operacja usunięta pomyślnie');
     },
-    onError: (error) => {
-      const message = getErrorMessage(error);
-      enqueueSnackbar(message, { variant: 'error' });
-    },
+    onError: notify.error,
   });
 };
 

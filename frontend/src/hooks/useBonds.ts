@@ -1,18 +1,16 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useSnackbar } from 'notistack';
 import { bondService } from '../services/bondService';
 import { operationService } from '../services/operationService';
 import type { CreateBondTermsRequest, CreateOperationRequest } from '../types/api';
-import { getErrorMessage } from '../lib/api';
+import { invalidatePortfolioData } from '../lib/queryClient';
+import { useNotify } from './useNotify';
 
 export const useSearchBondSeries = () => {
-  const { enqueueSnackbar } = useSnackbar();
+  const notify = useNotify();
 
   return useMutation({
     mutationFn: (seriesCode: string) => bondService.searchBondSeries(seriesCode),
-    onError: (error) => {
-      enqueueSnackbar(getErrorMessage(error), { variant: 'error' });
-    },
+    onError: notify.error,
   });
 };
 
@@ -30,7 +28,7 @@ interface CreateBondAndBuyRequest {
  * `BuyAssetDialog` creates-then-buys a Yahoo asset. */
 export const useCreateBondAndBuy = () => {
   const queryClient = useQueryClient();
-  const { enqueueSnackbar } = useSnackbar();
+  const notify = useNotify();
 
   return useMutation({
     mutationFn: async (data: CreateBondAndBuyRequest) => {
@@ -45,13 +43,13 @@ export const useCreateBondAndBuy = () => {
       return operationService.createOperation({ ...data.operation, asset_id: asset.id });
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['operations'] });
-      queryClient.invalidateQueries({ queryKey: ['positions'] });
-      queryClient.invalidateQueries({ queryKey: ['pockets'] });
-      enqueueSnackbar('Obligacja dodana do portfela', { variant: 'success' });
+      void invalidatePortfolioData(queryClient);
+      notify.success('Obligacja dodana do portfela');
     },
     onError: (error) => {
-      enqueueSnackbar(getErrorMessage(error), { variant: 'error' });
+      // A failure after the asset was created still changed the asset list.
+      void queryClient.invalidateQueries({ queryKey: ['assets'] });
+      notify.error(error);
     },
   });
 };

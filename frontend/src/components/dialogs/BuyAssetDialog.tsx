@@ -21,7 +21,9 @@ import { useCreateBondAndBuy, useSearchBondSeries } from '../../hooks/useBonds';
 import { useFxRate } from '../../hooks/useFxRate';
 import { useCurrencies, usePocket } from '../../hooks/usePockets';
 import { operationService } from '../../services/operationService';
-import type { Asset, BondCapitalization, BondReferenceType, BondSymbol } from '../../types/api';
+import { parseDecimalInput, tradePreview } from '../../lib/trade';
+import type { AssetOption, BondCapitalization, BondReferenceType, BondSymbol } from '../../types/api';
+import TradeSummary from './TradeSummary';
 
 interface BuyAssetDialogProps {
   open: boolean;
@@ -49,7 +51,7 @@ const BuyAssetDialog: React.FC<BuyAssetDialogProps> = ({ open, onClose, pocketId
   // --- security (stock/ETF) path ---
   const [assetSearch, setAssetSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [selectedAsset, setSelectedAsset] = useState<Asset | null>(null);
+  const [selectedAsset, setSelectedAsset] = useState<AssetOption | null>(null);
   const [isCreatingAsset, setIsCreatingAsset] = useState(false);
 
   // --- bond path ---
@@ -165,23 +167,30 @@ const BuyAssetDialog: React.FC<BuyAssetDialogProps> = ({ open, onClose, pocketId
     });
   };
 
+  const preview = tradePreview('buy', { quantity, price, fee, fxRate });
+  const feeValue = parseDecimalInput(fee) ?? 0;
+  const fxRateValue = parseDecimalInput(fxRate) ?? 1;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!preview) return;
+
+    // Shared by both paths; amounts are in the asset's currency (see lib/trade.ts).
+    const purchase = {
+      portfolio_id: pocketId,
+      operation_type: 'buy' as const,
+      quantity: parseDecimalInput(quantity) ?? 0,
+      price: parseDecimalInput(price) ?? 0,
+      amount: preview.netAssetCurrency,
+      fee: feeValue,
+      fx_rate: fxRateValue,
+      operation_date: operationDate,
+      notes,
+    };
 
     if (assetKind === 'bond') {
-      if (
-        !bondTicker ||
-        !bondName ||
-        !bondCurrencyId ||
-        !bondAssetClassId ||
-        !bondSymbol ||
-        !issueDate ||
-        !maturityDate ||
-        !capitalization ||
-        !redemptionFee ||
-        !quantity ||
-        !price
-      ) {
+      // `isBondValid` already guarantees these; the checks narrow the types for the request.
+      if (!isBondValid || !bondSymbol || !capitalization || !bondCurrencyId || !bondAssetClassId) {
         return;
       }
 
@@ -189,31 +198,21 @@ const BuyAssetDialog: React.FC<BuyAssetDialogProps> = ({ open, onClose, pocketId
         await createBondMutation.mutateAsync({
           ticker: bondTicker,
           name: bondName,
-          assetClassId: bondAssetClassId as number,
-          currencyId: bondCurrencyId as number,
+          assetClassId: bondAssetClassId,
+          currencyId: bondCurrencyId,
           terms: {
             bond_symbol: bondSymbol,
             series_code: seriesCode || bondTicker,
-            nominal_value: parseFloat(nominalValue),
+            nominal_value: parseDecimalInput(nominalValue) ?? 0,
             issue_date: issueDate,
             maturity_date: maturityDate,
             capitalization,
-            first_period_rate: firstPeriodRate ? parseFloat(firstPeriodRate) : null,
+            first_period_rate: parseDecimalInput(firstPeriodRate),
             reference_type: referenceType || null,
-            margin: margin ? parseFloat(margin) : null,
-            redemption_fee: parseFloat(redemptionFee),
+            margin: parseDecimalInput(margin),
+            redemption_fee: parseDecimalInput(redemptionFee) ?? 0,
           },
-          operation: {
-            portfolio_id: pocketId,
-            operation_type: 'buy',
-            quantity: parseFloat(quantity),
-            price: parseFloat(price),
-            amount: parseFloat(quantity) * parseFloat(price) + parseFloat(fee || '0'),
-            fee: parseFloat(fee || '0'),
-            fx_rate: parseFloat(fxRate || '1'),
-            operation_date: operationDate,
-            notes,
-          },
+          operation: purchase,
         });
         handleClose();
       } catch {
@@ -222,13 +221,13 @@ const BuyAssetDialog: React.FC<BuyAssetDialogProps> = ({ open, onClose, pocketId
       return;
     }
 
-    if (!selectedAsset || !quantity || !price) return;
+    if (!selectedAsset) return;
 
     try {
       let assetId = selectedAsset.id;
 
-      // If asset is from Yahoo (id = -1), create it first
-      if (selectedAsset.id === -1 || (selectedAsset as unknown as Record<string, unknown>)['_fromYahoo'] === true) {
+      // A provider hit is not stored yet: create the asset first.
+      if (selectedAsset.isFromProvider) {
         setIsCreatingAsset(true);
         try {
           const newAsset = await operationService.createAssetFromYahoo(
@@ -245,18 +244,7 @@ const BuyAssetDialog: React.FC<BuyAssetDialogProps> = ({ open, onClose, pocketId
         }
       }
 
-      await createOperationMutation.mutateAsync({
-        portfolio_id: pocketId,
-        asset_id: assetId,
-        operation_type: 'buy',
-        quantity: parseFloat(quantity),
-        price: parseFloat(price),
-        amount: parseFloat(quantity) * parseFloat(price) + parseFloat(fee),
-        fee: parseFloat(fee),
-        fx_rate: parseFloat(fxRate),
-        operation_date: operationDate,
-        notes,
-      });
+      await createOperationMutation.mutateAsync({ ...purchase, asset_id: assetId });
       handleClose();
     } catch {
       // Error handled by mutation
@@ -292,31 +280,24 @@ const BuyAssetDialog: React.FC<BuyAssetDialogProps> = ({ open, onClose, pocketId
     onClose();
   };
 
-  const isFromYahoo = (asset: Asset) => {
-    return asset.id === -1 || (asset as unknown as Record<string, unknown>)['_fromYahoo'] === true;
-  };
-
-  const needsCurrencyConversion = !!assetCurrencyCode && !!pocketCurrencyCode && assetCurrencyCode !== pocketCurrencyCode;
-
-  const totalAmount = quantity && price
-    ? parseFloat(quantity) * parseFloat(price) * parseFloat(fxRate || '0') + parseFloat(fee || '0')
-    : 0;
+  const needsCurrencyConversion = needsRate;
   const isProcessing = createOperationMutation.isPending || isCreatingAsset || createBondMutation.isPending;
 
-  const isSecurityValid = assetKind === 'security' && !!selectedAsset && !!quantity && !!price;
+  // `preview` is null until quantity, price, fee and rate are all valid numbers.
+  const isSecurityValid = assetKind === 'security' && !!selectedAsset && preview !== null;
   const isBondValid =
     assetKind === 'bond' &&
-    !!bondTicker &&
-    !!bondName &&
+    !!bondTicker.trim() &&
+    !!bondName.trim() &&
     !!bondCurrencyId &&
     !!bondAssetClassId &&
     !!bondSymbol &&
     !!issueDate &&
     !!maturityDate &&
     !!capitalization &&
-    !!redemptionFee &&
-    !!quantity &&
-    !!price;
+    parseDecimalInput(redemptionFee) !== null &&
+    parseDecimalInput(nominalValue) !== null &&
+    preview !== null;
 
   return (
     <Dialog open={open} onClose={handleClose} maxWidth="md" fullWidth>
@@ -364,7 +345,7 @@ const BuyAssetDialog: React.FC<BuyAssetDialogProps> = ({ open, onClose, pocketId
                         <span>
                           {option.ticker} - {option.name}
                         </span>
-                        {isFromYahoo(option) && (
+                        {option.isFromProvider && (
                           <Chip label="Yahoo Finance" size="small" color="primary" variant="outlined" />
                         )}
                       </Box>
@@ -645,13 +626,14 @@ const BuyAssetDialog: React.FC<BuyAssetDialogProps> = ({ open, onClose, pocketId
             </Box>
 
             <TextField
-              label="Prowizja"
+              label={`Prowizja${assetCurrencyCode ? ` (${assetCurrencyCode})` : ''}`}
               type="number"
               value={fee}
               onChange={(e) => setFee(e.target.value)}
               fullWidth
               disabled={isProcessing}
-              inputProps={{ step: '0.01', min: '0' }}
+              slotProps={{ htmlInput: { step: '0.01', min: '0' } }}
+              helperText="W walucie waloru, tak jak cena"
             />
 
             {/* Currency information and conversion */}
@@ -725,81 +707,15 @@ const BuyAssetDialog: React.FC<BuyAssetDialogProps> = ({ open, onClose, pocketId
               disabled={isProcessing}
             />
 
-            {totalAmount > 0 && pocket && (
-              <Box sx={{ p: 2, bgcolor: 'success.light', borderRadius: 1, border: 1, borderColor: 'success.main' }}>
-                <Typography variant="subtitle2" gutterBottom color="success.dark">
-                  Podsumowanie transakcji
-                </Typography>
-
-                {needsCurrencyConversion && (
-                  <>
-                    <Box display="flex" justifyContent="space-between" mb={1}>
-                      <Typography variant="body2">
-                        Wartość w {assetCurrencyCode}:
-                      </Typography>
-                      <Typography variant="body2" fontWeight="bold">
-                        {(parseFloat(quantity || '0') * parseFloat(price || '0')).toFixed(2)} {assetCurrencyCode}
-                      </Typography>
-                    </Box>
-                    <Box display="flex" justifyContent="space-between" mb={1}>
-                      <Typography variant="body2">
-                        Kurs wymiany:
-                      </Typography>
-                      <Typography variant="body2" fontWeight="bold">
-                        {parseFloat(fxRate || '0').toFixed(4)}
-                      </Typography>
-                    </Box>
-                    <Box display="flex" justifyContent="space-between" mb={1}>
-                      <Typography variant="body2">
-                        Po konwersji:
-                      </Typography>
-                      <Typography variant="body2" fontWeight="bold">
-                        {(parseFloat(quantity || '0') * parseFloat(price || '0') * parseFloat(fxRate || '0')).toFixed(2)} {pocket.base_currency.code}
-                      </Typography>
-                    </Box>
-                    <Box display="flex" justifyContent="space-between" mb={1}>
-                      <Typography variant="body2">
-                        + Prowizja:
-                      </Typography>
-                      <Typography variant="body2" fontWeight="bold">
-                        {parseFloat(fee || '0').toFixed(2)} {pocket.base_currency.code}
-                      </Typography>
-                    </Box>
-                  </>
-                )}
-
-                {!needsCurrencyConversion && (
-                  <>
-                    <Box display="flex" justifyContent="space-between" mb={1}>
-                      <Typography variant="body2">
-                        Wartość aktywów:
-                      </Typography>
-                      <Typography variant="body2" fontWeight="bold">
-                        {(parseFloat(quantity || '0') * parseFloat(price || '0')).toFixed(2)} {pocket.base_currency.code}
-                      </Typography>
-                    </Box>
-                    <Box display="flex" justifyContent="space-between" mb={1}>
-                      <Typography variant="body2">
-                        + Prowizja:
-                      </Typography>
-                      <Typography variant="body2" fontWeight="bold">
-                        {parseFloat(fee || '0').toFixed(2)} {pocket.base_currency.code}
-                      </Typography>
-                    </Box>
-                  </>
-                )}
-
-                <Box sx={{ borderTop: 1, borderColor: 'success.dark', pt: 1, mt: 1 }}>
-                  <Box display="flex" justifyContent="space-between">
-                    <Typography variant="body1" fontWeight="bold">
-                      Łączny koszt:
-                    </Typography>
-                    <Typography variant="h6" fontWeight="bold" color="success.dark">
-                      {totalAmount.toFixed(2)} {pocket.base_currency.code}
-                    </Typography>
-                  </Box>
-                </Box>
-              </Box>
+            {preview && assetCurrencyCode && pocketCurrencyCode && (
+              <TradeSummary
+                side="buy"
+                totals={preview}
+                fee={feeValue}
+                fxRate={fxRateValue}
+                assetCurrency={assetCurrencyCode}
+                pocketCurrency={pocketCurrencyCode}
+              />
             )}
           </Box>
         </DialogContent>
@@ -812,7 +728,7 @@ const BuyAssetDialog: React.FC<BuyAssetDialogProps> = ({ open, onClose, pocketId
             variant="contained"
             disabled={isProcessing || isFxRateLoading || !(isSecurityValid || isBondValid)}
           >
-            {isProcessing ? <CircularProgress size={24} /> : 'Kup'}
+            {isProcessing ? <CircularProgress size={24} aria-label="Zapisywanie" /> : 'Kup'}
           </Button>
         </DialogActions>
       </form>

@@ -1,150 +1,104 @@
 import React, { useState } from 'react';
-import { Link as RouterLink } from 'react-router-dom';
-import {
-  Container,
-  Box,
-  Card,
-  CardContent,
-  Typography,
-  TextField,
-  Button,
-  Link,
-  CircularProgress,
-} from '@mui/material';
+import { Link as RouterLink, Navigate } from 'react-router-dom';
+import { Box, Typography, TextField, Button, Link, CircularProgress } from '@mui/material';
 import { useAuth } from '../contexts/AuthContext';
+import AuthLayout from '../components/auth/AuthLayout';
+import { validateRegistration } from '../lib/registration';
+import type { RegistrationErrors, RegistrationForm } from '../lib/registration';
 
 const RegisterPage: React.FC = () => {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
-  const [errors, setErrors] = useState<{ [key: string]: string }>({});
-  const { register } = useAuth();
+  const [form, setForm] = useState<RegistrationForm>({ email: '', password: '', confirmPassword: '' });
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errors, setErrors] = useState<RegistrationErrors>({});
+  const { register, isAuthenticated } = useAuth();
 
-  const validate = (): boolean => {
-    const newErrors: { [key: string]: string } = {};
+  if (isAuthenticated) {
+    return <Navigate to="/" replace />;
+  }
 
-    if (!email) {
-      newErrors.email = 'Email jest wymagany';
-    } else if (!/\S+@\S+\.\S+/.test(email)) {
-      newErrors.email = 'Nieprawidłowy format email';
-    }
-
-    if (!password) {
-      newErrors.password = 'Hasło jest wymagane';
-    } else if (password.length < 8) {
-      newErrors.password = 'Hasło musi mieć co najmniej 8 znaków';
-    }
-
-    if (password !== confirmPassword) {
-      newErrors.confirmPassword = 'Hasła nie są identyczne';
-    }
-
-    setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
-  };
+  const updateField = (field: keyof RegistrationForm) => (e: React.ChangeEvent<HTMLInputElement>) =>
+    setForm((prev) => ({ ...prev, [field]: e.target.value }));
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const validationErrors = validateRegistration(form);
+    setErrors(validationErrors);
+    if (Object.keys(validationErrors).length > 0) return;
 
-    if (!validate()) {
-      return;
-    }
-
-    setIsLoading(true);
-
+    setIsSubmitting(true);
     try {
-      await register({ email, password });
+      await register({ email: form.email.trim(), password: form.password });
     } catch {
-      // Error is already handled in AuthContext with snackbar
-    } finally {
-      setIsLoading(false);
+      // AuthContext already showed the error.
+      setIsSubmitting(false);
     }
   };
 
   return (
-    <Container maxWidth="sm">
-      <Box
-        sx={{
-          minHeight: '100vh',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          py: 4,
-        }}
-      >
-        <Card sx={{ width: '100%' }}>
-          <CardContent sx={{ p: 4 }}>
-            <Typography variant="h4" component="h1" gutterBottom align="center">
-              FoundTracker
-            </Typography>
-            <Typography variant="h5" component="h2" gutterBottom align="center" color="text.secondary">
-              Zarejestruj się
-            </Typography>
+    <AuthLayout title="Zarejestruj się">
+      <Box component="form" onSubmit={handleSubmit} noValidate sx={{ mt: 3 }}>
+        <TextField
+          fullWidth
+          label="Email"
+          type="email"
+          value={form.email}
+          onChange={updateField('email')}
+          margin="normal"
+          autoComplete="email"
+          required
+          autoFocus
+          disabled={isSubmitting}
+          error={!!errors.email}
+          helperText={errors.email}
+        />
+        <TextField
+          fullWidth
+          label="Hasło"
+          type="password"
+          value={form.password}
+          onChange={updateField('password')}
+          margin="normal"
+          autoComplete="new-password"
+          required
+          disabled={isSubmitting}
+          error={!!errors.password}
+          helperText={errors.password}
+        />
+        <TextField
+          fullWidth
+          label="Potwierdź hasło"
+          type="password"
+          value={form.confirmPassword}
+          onChange={updateField('confirmPassword')}
+          margin="normal"
+          autoComplete="new-password"
+          required
+          disabled={isSubmitting}
+          error={!!errors.confirmPassword}
+          helperText={errors.confirmPassword}
+        />
 
-            <Box component="form" onSubmit={handleSubmit} sx={{ mt: 3 }}>
-              <TextField
-                fullWidth
-                label="Email"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                margin="normal"
-                required
-                autoFocus
-                disabled={isLoading}
-                error={!!errors.email}
-                helperText={errors.email}
-              />
-              <TextField
-                fullWidth
-                label="Hasło"
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                margin="normal"
-                required
-                disabled={isLoading}
-                error={!!errors.password}
-                helperText={errors.password}
-              />
-              <TextField
-                fullWidth
-                label="Potwierdź hasło"
-                type="password"
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                margin="normal"
-                required
-                disabled={isLoading}
-                error={!!errors.confirmPassword}
-                helperText={errors.confirmPassword}
-              />
+        <Button
+          type="submit"
+          fullWidth
+          variant="contained"
+          size="large"
+          sx={{ mt: 3, mb: 2 }}
+          disabled={isSubmitting}
+        >
+          {isSubmitting ? <CircularProgress size={24} aria-label="Rejestracja" /> : 'Zarejestruj'}
+        </Button>
 
-              <Button
-                type="submit"
-                fullWidth
-                variant="contained"
-                size="large"
-                sx={{ mt: 3, mb: 2 }}
-                disabled={isLoading}
-              >
-                {isLoading ? <CircularProgress size={24} /> : 'Zarejestruj'}
-              </Button>
-
-              <Box sx={{ textAlign: 'center', mt: 2 }}>
-                <Typography variant="body2" color="text.secondary">
-                  Masz już konto?{' '}
-                  <Link component={RouterLink} to="/login" underline="hover">
-                    Zaloguj się
-                  </Link>
-                </Typography>
-              </Box>
-            </Box>
-          </CardContent>
-        </Card>
+        <Box sx={{ textAlign: 'center', mt: 2 }}>
+          <Typography variant="body2" color="text.secondary">
+            Masz już konto?{' '}
+            <Link component={RouterLink} to="/login" underline="hover">
+              Zaloguj się
+            </Link>
+          </Typography>
+        </Box>
       </Box>
-    </Container>
+    </AuthLayout>
   );
 };
 

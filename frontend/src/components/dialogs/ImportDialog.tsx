@@ -19,7 +19,7 @@ import {
   TableRow,
   Typography,
 } from '@mui/material';
-import { CloudUpload as CloudUploadIcon } from '@mui/icons-material';
+import CloudUploadIcon from '@mui/icons-material/CloudUpload';
 import dayjs from 'dayjs';
 import {
   useCommitImport,
@@ -27,7 +27,7 @@ import {
   usePreviewImport,
   useRevertImportBatch,
 } from '../../hooks/useImports';
-import { getErrorMessage } from '../../lib/api';
+import { getErrorMessage } from '../../lib/errors';
 import { ImportRowsTable } from '../import/ImportRowsTable';
 import { ReconciliationReportCard } from '../import/ReconciliationReportCard';
 import type { ImportBatchSummary, ImportPreview } from '../../types/api';

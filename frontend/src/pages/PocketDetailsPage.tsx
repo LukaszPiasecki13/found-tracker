@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import {
   Alert,
   Box,
@@ -13,15 +13,13 @@ import {
   Skeleton,
   Tooltip,
 } from '@mui/material';
-import {
-  Add as AddIcon,
-  Remove as RemoveIcon,
-  Edit as EditIcon,
-  ShowChart as ChartIcon,
-  History as HistoryIcon,
-  AccountBalance as WalletIcon,
-  CloudUpload as ImportIcon,
-} from '@mui/icons-material';
+import AddIcon from '@mui/icons-material/Add';
+import RemoveIcon from '@mui/icons-material/Remove';
+import EditIcon from '@mui/icons-material/Edit';
+import ChartIcon from '@mui/icons-material/ShowChart';
+import HistoryIcon from '@mui/icons-material/History';
+import WalletIcon from '@mui/icons-material/AccountBalance';
+import ImportIcon from '@mui/icons-material/CloudUpload';
 import { usePocketByName } from '../hooks/usePockets';
 import { usePositions } from '../hooks/usePositions';
 import PositionsTable from '../components/PositionsTable';
@@ -31,11 +29,14 @@ import SellAssetDialog from '../components/dialogs/SellAssetDialog';
 import CashOperationDialog from '../components/dialogs/CashOperationDialog';
 import ImportDialog from '../components/dialogs/ImportDialog';
 import EditPocketDialog from '../components/dialogs/EditPocketDialog';
+import PocketNotFound from '../components/PocketNotFound';
+import { usePocketNameParam } from '../hooks/usePocketNameParam';
+import { pocketPath } from '../lib/routes';
+import { formatMoney } from '../utils/formatMoney';
 
 const PocketDetailsPage: React.FC = () => {
-  const { slug } = useParams<{ slug: string }>();
+  const pocketName = usePocketNameParam();
   const navigate = useNavigate();
-  const pocketName = decodeURIComponent(slug || '');
 
   const { data: pocket, isLoading: pocketLoading, error: pocketError } = usePocketByName(pocketName);
   const { data: positions, isLoading: positionsLoading } = usePositions(pocketName);
@@ -55,24 +56,10 @@ const PocketDetailsPage: React.FC = () => {
   }
 
   if (pocketError || !pocket) {
-    return (
-      <Box display="flex" flexDirection="column" justifyContent="center" alignItems="center" minHeight="60vh" gap={2}>
-        <Typography variant="h5" color="error">
-          Nie znaleziono portfela "{pocketName}"
-        </Typography>
-        <Button variant="contained" onClick={() => navigate('/')}>
-          Powrót do listy portfeli
-        </Button>
-      </Box>
-    );
+    return <PocketNotFound name={pocketName} />;
   }
 
-  const formatCurrency = (value: number) => {
-    return new Intl.NumberFormat('pl-PL', {
-      style: 'currency',
-      currency: pocket.base_currency.code,
-    }).format(value);
-  };
+  const formatCurrency = (value: number) => formatMoney(value, pocket.base_currency.code);
 
   const cashBalance = Number(pocket.cash_balance) || 0;
   const totalDeposited = Number(pocket.total_deposited) || 0;
@@ -114,13 +101,13 @@ const PocketDetailsPage: React.FC = () => {
           </Button>
           <Button
             startIcon={<ChartIcon />}
-            onClick={() => navigate(`/pockets/${slug}/charts`)}
+            onClick={() => navigate(pocketPath(pocket.name, 'charts'))}
           >
             Wykresy
           </Button>
           <Button
             startIcon={<HistoryIcon />}
-            onClick={() => navigate(`/pockets/${slug}/history`)}
+            onClick={() => navigate(pocketPath(pocket.name, 'history'))}
           >
             Historia
           </Button>
@@ -281,7 +268,7 @@ const PocketDetailsPage: React.FC = () => {
           onSaved={(updated) => {
             // The route is keyed by the portfolio name, so a rename moves the page.
             if (updated.name !== pocket.name) {
-              navigate(`/pockets/${encodeURIComponent(updated.name)}`, { replace: true });
+              navigate(pocketPath(updated.name), { replace: true });
             }
           }}
         />

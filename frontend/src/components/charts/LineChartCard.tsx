@@ -11,17 +11,17 @@ import {
   ReferenceLine,
 } from 'recharts';
 import ChartCard from './ChartCard';
-
-const DEFAULT_COLORS = [
-  '#1976d2', '#9c27b0', '#2e7d32', '#ed6c02', '#d32f2f',
-  '#0288d1', '#7b1fa2', '#388e3c', '#f57c00', '#c62828',
-];
+import { CHART_COLORS, GRID_STROKE, tooltipValue } from './chartTheme';
+import { formatAxisMonth, formatCompact, formatDate } from '../../utils/formatMoney';
 
 interface LineChartCardProps {
   title: string;
   subtitle?: string;
-  data: Record<string, unknown>[];
+  data: ReadonlyArray<Record<string, unknown>>;
   dataKeys: string[];
+  /** Legend/tooltip name per data key; the key itself when missing. Lets data keys be
+   *  ids while user-chosen names (which may be anything, even "date") are only labels. */
+  labels?: Record<string, string>;
   colors?: string[];
   loading?: boolean;
   error?: string | null;
@@ -29,6 +29,8 @@ interface LineChartCardProps {
   yAxisFormatter?: (value: number) => string;
   showReferenceLine?: boolean; // line at y=0
   currency?: string; // currency code (e.g., 'PLN')
+  /** Dashed lines for these keys (benchmarks next to portfolios). */
+  dashedKeys?: string[];
 }
 
 const LineChartCard: React.FC<LineChartCardProps> = ({
@@ -36,76 +38,49 @@ const LineChartCard: React.FC<LineChartCardProps> = ({
   subtitle,
   data,
   dataKeys,
-  colors = DEFAULT_COLORS,
+  labels,
+  colors = CHART_COLORS,
   loading = false,
   error = null,
   height = 300,
-  yAxisFormatter,
+  yAxisFormatter = formatCompact,
   showReferenceLine = false,
   currency,
-}) => {
-  const formatYAxis = yAxisFormatter || ((v: number) => {
-    if (Math.abs(v) >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
-    if (Math.abs(v) >= 1_000) return `${(v / 1_000).toFixed(1)}k`;
-    return v.toFixed(0);
-  });
-
-  const tooltipFormatter = (value: number | undefined) => {
-    const formatted = new Intl.NumberFormat('pl-PL', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }).format(value ?? 0);
-    return currency ? `${formatted} ${currency}` : formatted;
-  };
-
-  return (
-    <ChartCard title={title} subtitle={subtitle} loading={loading} error={error} height={height}>
-      <ResponsiveContainer width="100%" height="100%">
-        <LineChart data={data} margin={{ top: 5, right: 10, left: 0, bottom: 5 }}>
-          <CartesianGrid strokeDasharray="3 3" stroke="#e0e0e0" />
-          <XAxis
-            dataKey="date"
-            tick={{ fontSize: 11 }}
-            tickFormatter={(v) => {
-              if (!v) return '';
-              const d = new Date(v);
-              return `${d.getMonth() + 1}/${d.getFullYear().toString().slice(2)}`;
-            }}
-            interval="preserveStartEnd"
+  dashedKeys = [],
+}) => (
+  <ChartCard title={title} subtitle={subtitle} loading={loading} error={error} height={height}>
+    <ResponsiveContainer width="100%" height="100%">
+      <LineChart data={[...data]} margin={{ top: 5, right: 10, left: 0, bottom: 5 }}>
+        <CartesianGrid strokeDasharray="3 3" stroke={GRID_STROKE} />
+        <XAxis dataKey="date" tick={{ fontSize: 11 }} tickFormatter={formatAxisMonth} interval="preserveStartEnd" />
+        <YAxis
+          tick={{ fontSize: 11 }}
+          tickFormatter={yAxisFormatter}
+          width={60}
+          label={currency ? { value: `Wartość (${currency})`, angle: -90, position: 'insideLeft' } : undefined}
+        />
+        <Tooltip
+          formatter={(value: unknown) => tooltipValue(value, currency)}
+          labelFormatter={(label: unknown) => (typeof label === 'string' ? formatDate(label) : '')}
+        />
+        {dataKeys.length > 1 && <Legend />}
+        {showReferenceLine && <ReferenceLine y={0} stroke="#999" strokeDasharray="3 3" />}
+        {dataKeys.map((key, i) => (
+          <Line
+            key={key}
+            type="monotone"
+            dataKey={key}
+            stroke={colors[i % colors.length]}
+            strokeWidth={2}
+            strokeDasharray={dashedKeys.includes(key) ? '6 3' : undefined}
+            dot={false}
+            name={labels?.[key] ?? key}
+            isAnimationActive={false}
           />
-          <YAxis
-            tick={{ fontSize: 11 }}
-            tickFormatter={formatYAxis}
-            width={60}
-            label={currency ? { value: `Wartość (${currency})`, angle: -90, position: 'insideLeft' } : undefined}
-          />
-          <Tooltip
-            formatter={tooltipFormatter}
-            labelFormatter={(label) => {
-              if (!label) return '';
-              return new Date(label).toLocaleDateString('pl-PL');
-            }}
-          />
-          {dataKeys.length > 1 && <Legend />}
-          {showReferenceLine && (
-            <ReferenceLine y={0} stroke="#999" strokeDasharray="3 3" />
-          )}
-          {dataKeys.map((key, i) => (
-            <Line
-              key={key}
-              type="monotone"
-              dataKey={key}
-              stroke={colors[i % colors.length]}
-              strokeWidth={2}
-              dot={false}
-              name={key}
-              isAnimationActive={false}
-            />
-          ))}
-        </LineChart>
-      </ResponsiveContainer>
-    </ChartCard>
-  );
-};
+        ))}
+      </LineChart>
+    </ResponsiveContainer>
+  </ChartCard>
+);
 
 export default LineChartCard;

@@ -1,8 +1,8 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useSnackbar } from 'notistack';
 import { pocketService } from '../services/pocketService';
 import type { CreatePocketRequest, UpdatePocketRequest } from '../types/api';
-import { getErrorMessage } from '../lib/api';
+import { invalidatePortfolioData } from '../lib/queryClient';
+import { useNotify } from './useNotify';
 
 export const usePockets = () => {
   return useQuery({
@@ -29,55 +29,47 @@ export const usePocketByName = (name: string) => {
 
 export const useCreatePocket = () => {
   const queryClient = useQueryClient();
-  const { enqueueSnackbar } = useSnackbar();
+  const notify = useNotify();
 
   return useMutation({
     mutationFn: (data: CreatePocketRequest) => pocketService.createPocket(data),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['pockets'] });
-      enqueueSnackbar('Portfel utworzony pomyślnie', { variant: 'success' });
+      // A new portfolio has no operations: only the lists change.
+      void queryClient.invalidateQueries({ queryKey: ['pockets'] });
+      notify.success('Portfel utworzony pomyślnie');
     },
-    onError: (error) => {
-      const message = getErrorMessage(error);
-      enqueueSnackbar(message, { variant: 'error' });
-    },
+    onError: notify.error,
   });
 };
 
 export const useUpdatePocket = () => {
   const queryClient = useQueryClient();
-  const { enqueueSnackbar } = useSnackbar();
+  const notify = useNotify();
 
   return useMutation({
     mutationFn: ({ id, data }: { id: number; data: UpdatePocketRequest }) =>
       pocketService.updatePocket(id, data),
     onSuccess: () => {
-      // Renaming changes the name-keyed queries too, so the list and positions refetch.
-      queryClient.invalidateQueries({ queryKey: ['pockets'] });
-      queryClient.invalidateQueries({ queryKey: ['positions'] });
-      enqueueSnackbar('Portfel zaktualizowany pomyślnie', { variant: 'success' });
+      // A rename changes every name-keyed query; a currency change every valuation.
+      void invalidatePortfolioData(queryClient);
+      notify.success('Portfel zaktualizowany pomyślnie');
     },
-    onError: (error) => {
-      const message = getErrorMessage(error);
-      enqueueSnackbar(message, { variant: 'error' });
-    },
+    onError: notify.error,
   });
 };
 
 export const useDeletePocket = () => {
   const queryClient = useQueryClient();
-  const { enqueueSnackbar } = useSnackbar();
+  const notify = useNotify();
 
   return useMutation({
     mutationFn: (id: number) => pocketService.deletePocket(id),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['pockets'] });
-      enqueueSnackbar('Portfel usunięty pomyślnie', { variant: 'success' });
+      // Account-wide views (all operations, account charts) still hold its data.
+      void invalidatePortfolioData(queryClient);
+      notify.success('Portfel usunięty pomyślnie');
     },
-    onError: (error) => {
-      const message = getErrorMessage(error);
-      enqueueSnackbar(message, { variant: 'error' });
-    },
+    onError: notify.error,
   });
 };
 

@@ -4,7 +4,7 @@ import { useOperations } from '../hooks/useOperations';
 import OperationsTable from '../components/OperationsTable';
 
 const OperationsPage: React.FC = () => {
-  const { data: operations, isLoading } = useOperations();
+  const { data: operations, isLoading, error } = useOperations();
 
   return (
     <Box>
@@ -16,7 +16,7 @@ const OperationsPage: React.FC = () => {
         Historia transakcji ze wszystkich portfeli
       </Typography>
 
-      <OperationsTable operations={operations || []} isLoading={isLoading} showPocket={true} />
+      <OperationsTable operations={operations ?? []} isLoading={isLoading} error={error} showPocket />
     </Box>
   );
 };

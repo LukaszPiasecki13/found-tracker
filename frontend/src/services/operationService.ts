@@ -5,7 +5,26 @@ import type {
   UpdateOperationRequest,
   AssetClass,
   Asset,
+  AssetOption,
+  ProviderSearchResult,
 } from '../types/api';
+
+// A provider hit is shown like a stored asset; the -1 ids mark what does not exist yet.
+const toProviderOption = (result: ProviderSearchResult): AssetOption => {
+  const symbol = result.symbol ?? '';
+  return {
+    id: -1,
+    ticker: symbol,
+    name: result.name ?? symbol,
+    asset_class: { id: -1, name: result.type ?? 'Stock' },
+    currency: { id: -1, code: result.currency ?? 'USD', exchange_rate: 1, base_currency_id: null },
+    current_price: 0,
+    exchange: result.exchange ?? '',
+    sector: result.sector ?? null,
+    updated_at: new Date().toISOString(),
+    isFromProvider: true,
+  };
+};
 
 export const operationService = {
   async getOperations(pocketName?: string): Promise<Operation[]> {
@@ -34,50 +53,25 @@ export const operationService = {
     return response.data;
   },
 
-  async searchAssets(query: string): Promise<Asset[]> {
+  async searchAssets(query: string): Promise<AssetOption[]> {
     if (!query || query.length < 2) {
       return [];
     }
 
-    const response = await api.get<{ local: Asset[]; yahoo: unknown[] }>('/assets/search-yahoo', {
-      params: { q: query },
-    });
+    const response = await api.get<{ local?: Asset[]; yahoo?: ProviderSearchResult[] }>(
+      '/assets/search-yahoo',
+      { params: { q: query } }
+    );
 
-    const localAssets = response.data.local || [];
-    const yahooResults = response.data.yahoo || [];
+    const localAssets: AssetOption[] = (response.data.local ?? []).map((asset) => ({
+      ...asset,
+      isFromProvider: false,
+    }));
+    const providerAssets: AssetOption[] = (response.data.yahoo ?? [])
+      .filter((result) => !!result.symbol)
+      .map((result) => toProviderOption(result));
 
-    const yahooAssets: Asset[] = yahooResults.map((result) => {
-      const r = result as Record<string, unknown>;
-      const symbol = String(r.symbol ?? '');
-      const name = String(r.name ?? symbol);
-      const type = String(r.type ?? 'Stock');
-      const currency = String(r.currency ?? 'USD');
-      const exchange = String(r.exchange ?? '');
-      const sector = String(r.sector ?? '');
-
-      return {
-        id: -1,
-        ticker: symbol,
-        name,
-        asset_class: {
-          id: -1,
-          name: type,
-        },
-        currency: {
-          id: -1,
-          code: currency,
-          exchange_rate: 1,
-          base_currency_id: null,
-        },
-        current_price: 0,
-        exchange,
-        sector,
-        updated_at: new Date().toISOString(),
-        _fromYahoo: true,
-      };
-    });
-
-    return [...localAssets, ...yahooAssets];
+    return [...localAssets, ...providerAssets];
   },
 
   async createAssetFromYahoo(ticker: string, assetClassId?: number, currencyId?: number): Promise<Asset> {

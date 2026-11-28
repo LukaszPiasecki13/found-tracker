@@ -1,5 +1,5 @@
 import type { SvgIconComponent } from '@mui/icons-material';
-import { AccountCircle as AccountIcon } from '@mui/icons-material';
+import AccountIcon from '@mui/icons-material/AccountCircle';
 import type { ComponentType } from 'react';
 import AccountPanel from './AccountPanel';
 

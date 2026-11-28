@@ -1,6 +1,7 @@
 import React from 'react';
 import { Box, Button, ButtonGroup, TextField } from '@mui/material';
 import dayjs from 'dayjs';
+import { INVESTMENT_START } from '../lib/constants';
 
 interface DateRangePickerProps {
   startDate: string;
@@ -25,8 +26,8 @@ const presets: Preset[] = [
   { label: '2R', months: 24 },
   {
     label: 'IS',
-    title: 'Investment Start (od 01.10.2023)',
-    fixedStart: '2023-10-01',
+    title: `Investment Start (od ${dayjs(INVESTMENT_START).format('DD.MM.YYYY')})`,
+    fixedStart: INVESTMENT_START,
   },
   { label: 'YTD', months: 0 },
 ];
@@ -71,7 +72,7 @@ const DateRangePicker: React.FC<DateRangePickerProps> = ({
         size="small"
         value={startDate}
         onChange={(e) => onDateChange(e.target.value, endDate)}
-        slotProps={{ inputLabel: { shrink: true } }}
+        slotProps={{ inputLabel: { shrink: true }, htmlInput: { max: endDate || undefined } }}
         sx={{ width: 160 }}
       />
 
@@ -81,7 +82,10 @@ const DateRangePicker: React.FC<DateRangePickerProps> = ({
         size="small"
         value={endDate}
         onChange={(e) => onDateChange(startDate, e.target.value)}
-        slotProps={{ inputLabel: { shrink: true } }}
+        slotProps={{
+          inputLabel: { shrink: true },
+          htmlInput: { min: startDate || undefined, max: dayjs().format('YYYY-MM-DD') },
+        }}
         sx={{ width: 160 }}
       />
     </Box>

@@ -14,235 +14,119 @@ import {
 import dayjs from 'dayjs';
 
 import { usePockets } from '../hooks/usePockets';
-import { usePocketVectors } from '../hooks/usePocketVectors';
-import { getErrorMessage } from '../lib/api';
+import { useManyPocketVectors } from '../hooks/usePocketVectors';
+import { getErrorMessage } from '../lib/errors';
 import DateRangePicker from '../components/DateRangePicker';
 import LineChartCard from '../components/charts/LineChartCard';
+import { CHART_COLORS } from '../components/charts/chartTheme';
+import { firstPositiveDate, indexToPercent, mergeSeriesByDate } from '../utils/chartData';
+import type { DatedSeries } from '../utils/chartData';
+import { formatAxisPercent, formatDate } from '../utils/formatMoney';
+import type { Pocket } from '../types/api';
 
-const COLORS = [
-  '#1976d2', '#9c27b0', '#2e7d32', '#ed6c02', '#d32f2f',
-  '#0288d1', '#7b1fa2', '#388e3c', '#f57c00', '#c62828',
-];
+const MAX_POCKETS = 4;
+const MAX_BENCHMARKS = 3;
 
-// Benchmark colors: slightly muted/dashed to differentiate from portfolio colors
-const BENCHMARK_COLORS: Record<string, string> = {
-  sp500: '#616161',
-  nasdaq: '#757575',
-  wig20: '#9e9e9e',
+// Benchmarks: muted grays and dashed lines, to tell them apart from portfolios.
+const BENCHMARKS: Record<string, { label: string; color: string }> = {
+  sp500: { label: 'S&P500', color: '#616161' },
+  nasdaq: { label: 'Nasdaq-100', color: '#757575' },
+  wig20: { label: 'WIG20', color: '#9e9e9e' },
 };
 
-const BENCHMARK_NAMES: Record<string, string> = {
-  sp500: 'S&P500',
-  nasdaq: 'Nasdaq-100',
-  wig20: 'WIG20',
+const POCKET_VECTORS = ['pocket_value_vector', 'profit_vector', 'twr_index_vector'];
+
+// Chart data keys are ids, never user-chosen names: a portfolio called "date" or "sp500"
+// would otherwise overwrite another column. Names are only legend labels.
+const pocketKey = (pocket: Pocket) => `pocket-${pocket.id}`;
+const benchmarkKey = (benchmark: string) => `benchmark-${benchmark}`;
+
+const toggle = (list: string[], item: string, max: number): string[] => {
+  if (list.includes(item)) return list.filter((value) => value !== item);
+  return list.length >= max ? list : [...list, item];
 };
 
 const PocketComparisonPage: React.FC = () => {
-  const [startDate, setStartDate] = useState(
-    dayjs().subtract(1, 'year').format('YYYY-MM-DD')
-  );
+  const [startDate, setStartDate] = useState(dayjs().subtract(1, 'year').format('YYYY-MM-DD'));
   const [endDate, setEndDate] = useState(dayjs().format('YYYY-MM-DD'));
-  const [selectedPockets, setSelectedPockets] = useState<string[]>([]);
+  const [selectedNames, setSelectedNames] = useState<string[]>([]);
   const [selectedBenchmarks, setSelectedBenchmarks] = useState<string[]>([]);
 
-  const { data: pockets, isLoading: pocketsLoading, error: pocketsError } = usePockets();
+  const { data: pockets, isLoading: pocketsLoading, error: pocketsError, refetch } = usePockets();
 
-  // Fetch vectors for each selected pocket (benchmarks fetched with first pocket)
-  const benchmarkVectors = useMemo(() => {
-    if (selectedBenchmarks.length === 0) return [];
-    return ['benchmarks'];
-  }, [selectedBenchmarks.length]);
-
-  const pocket1Vectors = usePocketVectors(
-    selectedPockets[0] || '',
-    startDate,
-    endDate,
-    ['pocket_value_vector', 'profit_vector', 'twr_index_vector', ...benchmarkVectors],
-    selectedBenchmarks.length > 0 ? JSON.stringify(selectedBenchmarks) : undefined
+  // A portfolio keeps one color: the same on its checkbox and on every chart line.
+  const colorByName = useMemo(
+    () => new Map((pockets ?? []).map((pocket, i) => [pocket.name, CHART_COLORS[i % CHART_COLORS.length]])),
+    [pockets]
   );
-  const pocket2Vectors = usePocketVectors(
-    selectedPockets[1] || '', startDate, endDate, ['pocket_value_vector', 'profit_vector', 'twr_index_vector']
-  );
-  const pocket3Vectors = usePocketVectors(
-    selectedPockets[2] || '', startDate, endDate, ['pocket_value_vector', 'profit_vector', 'twr_index_vector']
-  );
-  const pocket4Vectors = usePocketVectors(
-    selectedPockets[3] || '', startDate, endDate, ['pocket_value_vector', 'profit_vector', 'twr_index_vector']
+  const selectedPockets = useMemo(
+    () => (pockets ?? []).filter((pocket) => selectedNames.includes(pocket.name)),
+    [pockets, selectedNames]
   );
 
-  const allVectors = useMemo(
-    () => [pocket1Vectors, pocket2Vectors, pocket3Vectors, pocket4Vectors],
-    [pocket1Vectors, pocket2Vectors, pocket3Vectors, pocket4Vectors]
+  // Benchmarks are common to all portfolios: fetched with the first one only.
+  const benchmarksParam = selectedBenchmarks.length > 0 ? JSON.stringify(selectedBenchmarks) : undefined;
+  const results = useManyPocketVectors(
+    selectedPockets.map((pocket, i) => ({
+      pocketName: pocket.name,
+      startDate,
+      endDate,
+      vectors: i === 0 && benchmarksParam ? [...POCKET_VECTORS, 'benchmarks'] : POCKET_VECTORS,
+      benchmarks: i === 0 ? benchmarksParam : undefined,
+    }))
   );
-  const isAnyLoading = selectedPockets.some((_, i) => allVectors[i]?.isLoading);
 
-  const handleTogglePocket = (pocketName: string) => {
-    setSelectedPockets((prev) => {
-      if (prev.includes(pocketName)) {
-        return prev.filter((p) => p !== pocketName);
-      }
-      if (prev.length >= 4) return prev; // max 4
-      return [...prev, pocketName];
-    });
-  };
+  const isAnyLoading = results.some((result) => result.isLoading);
+  const firstError = results.find((result) => result.error)?.error;
+  const vectorsErrorMessage = firstError ? getErrorMessage(firstError) : null;
 
-  const handleToggleBenchmark = (benchmarkKey: string) => {
-    setSelectedBenchmarks((prev) => {
-      if (prev.includes(benchmarkKey)) {
-        return prev.filter((b) => b !== benchmarkKey);
-      }
-      if (prev.length >= 3) return prev; // max 3 benchmarks
-      return [...prev, benchmarkKey];
-    });
-  };
+  const charts = useMemo(() => {
+    const labels: Record<string, string> = {};
+    const colors: string[] = [];
+    const pocketKeys: string[] = [];
+    const returnSeries: DatedSeries[] = [];
+    const valueSeries: DatedSeries[] = [];
+    const profitSeries: DatedSeries[] = [];
+    const baseDates: string[] = [];
 
-  // Build return data from TWR index (time-weighted return)
-  const returnData = useMemo(() => {
-    if (selectedPockets.length === 0) return { data: [], keys: [], benchmarks: [] };
-
-    // Find the longest date vector
-    let dates: string[] = [];
-    selectedPockets.forEach((_, i) => {
-      const v = allVectors[i]?.data;
-      if (v?.date && v.date.length > dates.length) {
-        dates = v.date;
-      }
+    selectedPockets.forEach((pocket, i) => {
+      const vectors = results[i]?.data;
+      const key = pocketKey(pocket);
+      labels[key] = pocket.name;
+      colors.push(colorByName.get(pocket.name) ?? CHART_COLORS[0]);
+      pocketKeys.push(key);
+      const dates = vectors?.date ?? [];
+      returnSeries.push({ key, dates, values: indexToPercent(vectors?.twr_index_vector ?? []) });
+      valueSeries.push({ key, dates, values: vectors?.pocket_value_vector ?? [] });
+      profitSeries.push({ key, dates, values: vectors?.profit_vector ?? [] });
+      const baseDate = firstPositiveDate(vectors?.date, vectors?.pocket_value_vector);
+      baseDates.push(`${pocket.name}: ${baseDate ? formatDate(baseDate) : 'brak wartości w zakresie'}`);
     });
 
-    if (dates.length === 0) return { data: [], keys: [], benchmarks: [] };
-
-    const keys = selectedPockets.map((name) => name);
-    const benchmarks: string[] = [];
-
-    const data = dates.map((date, idx) => {
-      const row: Record<string, unknown> = { date };
-      selectedPockets.forEach((name, i) => {
-        const v = allVectors[i]?.data;
-        if (v?.twr_index_vector != null && v.twr_index_vector.length > idx) {
-          // F3 & F5: DEC-07 - TWR normalized to base 0: (1.0 = 0%, 1.05 = 5%)
-          const twr = v.twr_index_vector[idx];
-          row[name] = twr != null ? (twr - 1) * 100 : undefined;
-        }
-      });
-      // Add benchmarks from pocket1 (benchmarks are common for all pockets)
-      if (pocket1Vectors.data?.benchmarks) {
-        Object.entries(pocket1Vectors.data.benchmarks).forEach(
-          ([benchKey, benchValues]) => {
-            if (Array.isArray(benchValues) && benchValues.length > idx) {
-              const benchValue = benchValues[idx];
-              // Benchmark vectors are already normalized to 1.0 at start, convert to %
-              row[benchKey] = benchValue != null ? (benchValue - 1) * 100 : undefined;
-              if (!benchmarks.includes(benchKey)) {
-                benchmarks.push(benchKey);
-              }
-            }
-          }
-        );
-      }
-      return row;
+    // Benchmark vectors are aligned with the first portfolio's dates.
+    const benchmarkKeys: string[] = [];
+    const benchmarkColors: string[] = [];
+    const firstVectors = results[0]?.data;
+    Object.entries(firstVectors?.benchmarks ?? {}).forEach(([benchmark, values]) => {
+      const key = benchmarkKey(benchmark);
+      labels[key] = BENCHMARKS[benchmark]?.label ?? benchmark;
+      benchmarkKeys.push(key);
+      benchmarkColors.push(BENCHMARKS[benchmark]?.color ?? '#999');
+      returnSeries.push({ key, dates: firstVectors?.date ?? [], values: indexToPercent(values) });
     });
 
-    return { data, keys, benchmarks };
-  }, [selectedPockets, allVectors, pocket1Vectors.data?.benchmarks]);
-
-  // Calculate base dates (first positive value date) for each portfolio
-  const baseDates = useMemo(() => {
-    const result: (string | null)[] = [];
-
-    if (selectedPockets.length === 0) return result;
-
-    // Find the longest date vector
-    let dates: string[] = [];
-    selectedPockets.forEach((_, i) => {
-      const v = allVectors[i]?.data;
-      if (v?.date && v.date.length > dates.length) {
-        dates = v.date;
-      }
-    });
-
-    selectedPockets.forEach((_, i) => {
-      const v = allVectors[i]?.data;
-      if (v?.pocket_value_vector) {
-        const firstPositiveIdx = v.pocket_value_vector.findIndex((val) => val > 0);
-        result.push(firstPositiveIdx >= 0 ? dates[firstPositiveIdx] : null);
-      } else {
-        result.push(null);
-      }
-    });
-
-    return result;
-  }, [selectedPockets, allVectors]);
-
-  // F2: Compute vectors error message once (find first non-null error)
-  const vectorsErrorMessage = useMemo(() => {
-    const vectorError = [
-      pocket1Vectors.error,
-      pocket2Vectors.error,
-      pocket3Vectors.error,
-      pocket4Vectors.error,
-    ].find((err) => err);
-    return vectorError ? getErrorMessage(vectorError) : null;
-  }, [pocket1Vectors.error, pocket2Vectors.error, pocket3Vectors.error, pocket4Vectors.error]);
-
-  // Absolute profit comparison
-  const profitData = useMemo(() => {
-    if (selectedPockets.length === 0) return { data: [], keys: [] };
-
-    let dates: string[] = [];
-    selectedPockets.forEach((_, i) => {
-      const v = allVectors[i]?.data;
-      if (v?.date && v.date.length > dates.length) {
-        dates = v.date;
-      }
-    });
-
-    if (dates.length === 0) return { data: [], keys: [] };
-
-    const keys = selectedPockets.map((name) => `${name}`);
-
-    const data = dates.map((date, idx) => {
-      const row: Record<string, unknown> = { date };
-      selectedPockets.forEach((name, i) => {
-        const v = allVectors[i]?.data;
-        if (v?.profit_vector && v.profit_vector.length > idx) {
-          row[name] = v.profit_vector[idx];
-        }
-      });
-      return row;
-    });
-
-    return { data, keys };
-  }, [selectedPockets, allVectors]);
-
-  // Absolute value comparison
-  const valueData = useMemo(() => {
-    if (selectedPockets.length === 0) return { data: [], keys: [] };
-
-    let dates: string[] = [];
-    selectedPockets.forEach((_, i) => {
-      const v = allVectors[i]?.data;
-      if (v?.date && v.date.length > dates.length) {
-        dates = v.date;
-      }
-    });
-
-    if (dates.length === 0) return { data: [], keys: [] };
-
-    const keys = selectedPockets.map((name) => `${name}`);
-
-    const data = dates.map((date, idx) => {
-      const row: Record<string, unknown> = { date };
-      selectedPockets.forEach((name, i) => {
-        const v = allVectors[i]?.data;
-        if (v?.pocket_value_vector && v.pocket_value_vector.length > idx) {
-          row[name] = v.pocket_value_vector[idx];
-        }
-      });
-      return row;
-    });
-
-    return { data, keys };
-  }, [selectedPockets, allVectors]);
+    return {
+      labels,
+      pocketKeys,
+      pocketColors: colors,
+      benchmarkKeys,
+      benchmarkColors,
+      returnData: mergeSeriesByDate(returnSeries),
+      valueData: mergeSeriesByDate(valueSeries),
+      profitData: mergeSeriesByDate(profitSeries),
+      baseDatesLabel: baseDates.join(' | '),
+    };
+  }, [selectedPockets, results, colorByName]);
 
   if (pocketsLoading) {
     return (
@@ -252,14 +136,13 @@ const PocketComparisonPage: React.FC = () => {
     );
   }
 
-  // F1: Early return for pocketsError (ADR-0007 pattern)
   if (pocketsError) {
     return (
       <Box display="flex" flexDirection="column" justifyContent="center" alignItems="center" minHeight="60vh" gap={2}>
         <Typography variant="h5" color="error">
           Błąd podczas ładowania portfeli: {getErrorMessage(pocketsError)}
         </Typography>
-        <Button variant="contained" onClick={() => window.location.reload()}>
+        <Button variant="contained" onClick={() => void refetch()}>
           Spróbuj ponownie
         </Button>
       </Box>
@@ -276,103 +159,82 @@ const PocketComparisonPage: React.FC = () => {
         <DateRangePicker
           startDate={startDate}
           endDate={endDate}
-          onDateChange={(s, e) => { setStartDate(s); setEndDate(e); }}
+          onDateChange={(start, end) => {
+            setStartDate(start);
+            setEndDate(end);
+          }}
         />
       </Box>
 
       <Paper sx={{ p: 2, mb: 3 }}>
         <Typography variant="subtitle2" gutterBottom>
-          Wybierz portfele (max 4):
+          Wybierz portfele (max {MAX_POCKETS}):
         </Typography>
         <FormGroup row>
-          {pockets?.map((pocket, i) => (
-            <FormControlLabel
-              key={pocket.id}
-              control={
-                <Checkbox
-                  checked={selectedPockets.includes(pocket.name)}
-                  onChange={() => handleTogglePocket(pocket.name)}
-                  disabled={
-                    !selectedPockets.includes(pocket.name) &&
-                    selectedPockets.length >= 4
-                  }
-                  sx={{
-                    color: COLORS[i % COLORS.length],
-                    '&.Mui-checked': { color: COLORS[i % COLORS.length] },
-                  }}
-                />
-              }
-              label={pocket.name}
-            />
-          ))}
+          {pockets?.map((pocket) => {
+            const color = colorByName.get(pocket.name);
+            const isSelected = selectedNames.includes(pocket.name);
+            return (
+              <FormControlLabel
+                key={pocket.id}
+                control={
+                  <Checkbox
+                    checked={isSelected}
+                    onChange={() => setSelectedNames((prev) => toggle(prev, pocket.name, MAX_POCKETS))}
+                    disabled={!isSelected && selectedNames.length >= MAX_POCKETS}
+                    sx={{ color, '&.Mui-checked': { color } }}
+                  />
+                }
+                label={pocket.name}
+              />
+            );
+          })}
         </FormGroup>
       </Paper>
 
       <Paper sx={{ p: 2, mb: 3 }}>
         <Typography variant="subtitle2" gutterBottom>
-          Wybierz benchmarki (max 3):
+          Wybierz benchmarki (max {MAX_BENCHMARKS}):
         </Typography>
         <FormGroup row>
-          {Object.entries(BENCHMARK_NAMES).map(([key, name]) => (
-            <FormControlLabel
-              key={key}
-              control={
-                <Checkbox
-                  checked={selectedBenchmarks.includes(key)}
-                  onChange={() => handleToggleBenchmark(key)}
-                  disabled={
-                    !selectedBenchmarks.includes(key) &&
-                    selectedBenchmarks.length >= 3
-                  }
-                />
-              }
-              label={name}
-            />
-          ))}
+          {Object.entries(BENCHMARKS).map(([key, { label }]) => {
+            const isSelected = selectedBenchmarks.includes(key);
+            return (
+              <FormControlLabel
+                key={key}
+                control={
+                  <Checkbox
+                    checked={isSelected}
+                    onChange={() => setSelectedBenchmarks((prev) => toggle(prev, key, MAX_BENCHMARKS))}
+                    disabled={!isSelected && selectedBenchmarks.length >= MAX_BENCHMARKS}
+                  />
+                }
+                label={label}
+              />
+            );
+          })}
         </FormGroup>
       </Paper>
 
-      {selectedPockets.length === 0 && (
+      {selectedPockets.length === 0 ? (
         <Alert severity="info">
           Wybierz co najmniej 1 portfel, aby zobaczyć wykresy. Wybierz 2 lub więcej, aby porównać.
         </Alert>
-      )}
-
-      {selectedPockets.length > 0 && (
+      ) : (
         <Grid container spacing={3}>
           <Grid size={{ xs: 12 }}>
             <LineChartCard
               title="Zwrot względny (%)"
-              subtitle={
-                baseDates.some((d) => d !== null)
-                  ? returnData.keys
-                    .map((name, i) => {
-                      const baseDate = baseDates[i];
-                      if (baseDate) {
-                        return `${name}: ${dayjs(baseDate).format('DD.MM.YYYY')}`;
-                      }
-                      return `${name}: brak wartości w zakresie`;
-                    })
-                    .join(' | ')
-                  : 'Brak danych o wartości portfela w zakresie'
-              }
-              data={returnData.data}
-              dataKeys={[
-                ...returnData.keys,
-                ...returnData.benchmarks,
-              ]}
-              colors={[
-                ...COLORS,
-                ...returnData.benchmarks.map((b) => BENCHMARK_COLORS[b] || '#999'),
-              ]}
+              subtitle={charts.baseDatesLabel}
+              data={charts.returnData}
+              dataKeys={[...charts.pocketKeys, ...charts.benchmarkKeys]}
+              labels={charts.labels}
+              colors={[...charts.pocketColors, ...charts.benchmarkColors]}
+              dashedKeys={charts.benchmarkKeys}
               loading={isAnyLoading}
               error={vectorsErrorMessage}
               height={350}
-              yAxisFormatter={(v: number | null) => {
-                if (v === null) return '';
-                return `${v.toFixed(1)}%`;
-              }}
-              showReferenceLine={false}
+              yAxisFormatter={formatAxisPercent}
             />
           </Grid>
 
@@ -380,9 +242,10 @@ const PocketComparisonPage: React.FC = () => {
             <LineChartCard
               title="Wartość portfeli"
               subtitle="Porównanie wartości bezwzględnych"
-              data={valueData.data}
-              dataKeys={valueData.keys}
-              colors={COLORS}
+              data={charts.valueData}
+              dataKeys={charts.pocketKeys}
+              labels={charts.labels}
+              colors={charts.pocketColors}
               loading={isAnyLoading}
               error={vectorsErrorMessage}
             />
@@ -392,9 +255,10 @@ const PocketComparisonPage: React.FC = () => {
             <LineChartCard
               title="Profit / Loss"
               subtitle="Porównanie zysków"
-              data={profitData.data}
-              dataKeys={profitData.keys}
-              colors={COLORS}
+              data={charts.profitData}
+              dataKeys={charts.pocketKeys}
+              labels={charts.labels}
+              colors={charts.pocketColors}
               loading={isAnyLoading}
               error={vectorsErrorMessage}
               showReferenceLine

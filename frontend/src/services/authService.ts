@@ -1,14 +1,11 @@
 import api from '../lib/api';
-import type {
-  LoginResponse,
-  RegisterRequest,
-  TokenRefreshRequest,
-  TokenRefreshResponse,
-  UserProfile,
-} from '../types/api';
+import { tokenStorage } from '../lib/tokenStorage';
+import type { LoginRequest, LoginResponse, RegisterRequest, UserProfile } from '../types/api';
 
+// Token refresh lives in `lib/api.ts` (`refreshTokens`): it must bypass the `api`
+// interceptors, so it is not a method of this service.
 export const authService = {
-  async login(credentials: { email: string; password: string }): Promise<LoginResponse> {
+  async login(credentials: LoginRequest): Promise<LoginResponse> {
     const response = await api.post<LoginResponse>('/auth/login', {
       email: credentials.email,
       password: credentials.password,
@@ -21,20 +18,12 @@ export const authService = {
     return response.data;
   },
 
-  async refreshToken(refreshToken: string): Promise<TokenRefreshResponse> {
-    const response = await api.post<TokenRefreshResponse>('/auth/token/refresh', {
-      refresh: refreshToken,
-    } as TokenRefreshRequest);
-    return response.data;
-  },
-
   async getCurrentUser(): Promise<UserProfile> {
     const response = await api.get<UserProfile>('/auth/me');
     return response.data;
   },
 
   logout(): void {
-    localStorage.removeItem('access');
-    localStorage.removeItem('refresh');
+    tokenStorage.clear();
   },
 };

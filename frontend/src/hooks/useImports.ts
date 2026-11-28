@@ -1,90 +1,53 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useSnackbar } from 'notistack';
 import { importService } from '../services/importService';
-import { getErrorMessage } from '../lib/api';
+import { invalidatePortfolioData } from '../lib/queryClient';
+import { useNotify } from './useNotify';
+
+interface ImportFileRequest {
+  portfolioId: number;
+  file: File;
+}
 
 export const useImports = (portfolioId: number | undefined) => {
   return useQuery({
     queryKey: ['imports', portfolioId],
-    queryFn: () => importService.getImports(portfolioId as number),
+    queryFn: () => importService.getImports(portfolioId as number), // `enabled` guards it
     enabled: !!portfolioId,
   });
 };
 
+// The preview stores nothing; its errors are shown inside the dialog, not as a snackbar.
 export const usePreviewImport = () => {
   return useMutation({
-    mutationFn: ({
-      portfolioId,
-      file,
-    }: {
-      portfolioId: number;
-      file: File;
-    }) => importService.previewImport(portfolioId, file),
+    mutationFn: ({ portfolioId, file }: ImportFileRequest) => importService.previewImport(portfolioId, file),
   });
 };
 
 export const useCommitImport = () => {
   const queryClient = useQueryClient();
-  const { enqueueSnackbar } = useSnackbar();
+  const notify = useNotify();
 
   return useMutation({
-    mutationFn: ({
-      portfolioId,
-      file,
-    }: {
-      portfolioId: number;
-      file: File;
-    }) => importService.commitImport(portfolioId, file),
-    onSuccess: (_data, variables) => {
-      queryClient.invalidateQueries({
-        queryKey: ['imports', variables.portfolioId],
-      });
-      queryClient.invalidateQueries({ queryKey: ['operations'] });
-      queryClient.invalidateQueries({ queryKey: ['positions'] });
-      queryClient.invalidateQueries({ queryKey: ['pockets'] });
-      queryClient.invalidateQueries({
-        queryKey: ['pocket-vectors'],
-      });
-      enqueueSnackbar('Import zatwierdzony pomyślnie', {
-        variant: 'success',
-      });
+    mutationFn: ({ portfolioId, file }: ImportFileRequest) => importService.commitImport(portfolioId, file),
+    onSuccess: () => {
+      void invalidatePortfolioData(queryClient);
+      notify.success('Import zatwierdzony pomyślnie');
     },
-    onError: (error) => {
-      const message = getErrorMessage(error);
-      enqueueSnackbar(message, { variant: 'error' });
-    },
+    onError: notify.error,
   });
 };
 
 export const useRevertImportBatch = () => {
   const queryClient = useQueryClient();
-  const { enqueueSnackbar } = useSnackbar();
+  const notify = useNotify();
 
   return useMutation({
-    mutationFn: ({
-      portfolioId,
-      batchId,
-    }: {
-      portfolioId: number;
-      batchId: number;
-    }) => importService.revertImportBatch(portfolioId, batchId),
-    onSuccess: (_data, variables) => {
-      queryClient.invalidateQueries({
-        queryKey: ['imports', variables.portfolioId],
-      });
-      queryClient.invalidateQueries({ queryKey: ['operations'] });
-      queryClient.invalidateQueries({ queryKey: ['positions'] });
-      queryClient.invalidateQueries({ queryKey: ['pockets'] });
-      queryClient.invalidateQueries({
-        queryKey: ['pocket-vectors'],
-      });
-      enqueueSnackbar('Import cofnięty pomyślnie', {
-        variant: 'success',
-      });
+    mutationFn: ({ portfolioId, batchId }: { portfolioId: number; batchId: number }) =>
+      importService.revertImportBatch(portfolioId, batchId),
+    onSuccess: () => {
+      void invalidatePortfolioData(queryClient);
+      notify.success('Import cofnięty pomyślnie');
     },
-    onError: (error) => {
-      const message = getErrorMessage(error);
-      enqueueSnackbar(message, { variant: 'error' });
-    },
+    onError: notify.error,
   });
 };
