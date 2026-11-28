@@ -20,6 +20,7 @@ import {
   Dashboard as DashboardIcon,
   ExpandLess,
   ExpandMore,
+  Science as LabsIcon,
   SwapHoriz as OperationsIcon,
 } from '@mui/icons-material';
 import { usePockets } from '../../hooks/usePockets';
@@ -40,6 +41,7 @@ const navItems: NavItem[] = [
   { label: 'Operacje', path: '/operations', icon: <OperationsIcon /> },
   { label: 'Porównaj portfele', path: '/compare', icon: <CompareIcon /> },
   { label: 'Wykresy konta', path: '/account/charts', icon: <AccountIcon /> },
+  { label: 'Labs (mockupy)', path: '/labs', icon: <LabsIcon /> },
 ];
 
 interface SidebarProps {

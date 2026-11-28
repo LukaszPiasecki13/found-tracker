@@ -96,6 +96,9 @@ const LoginPage: React.FC = () => {
                     Zarejestruj się
                   </Link>
                 </Typography>
+                <Button component={RouterLink} to="/labs" variant="outlined" color="secondary" fullWidth sx={{ mt: 2 }}>
+                  Zobacz mockupy nowych funkcji (bez logowania)
+                </Button>
               </Box>
             </Box>
           </CardContent>
