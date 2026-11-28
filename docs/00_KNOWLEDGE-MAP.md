@@ -108,6 +108,7 @@ Analiza zbiorcza z datą i źródłami; **nienormatywna** — rekomendacje stąd
 | Dokument | Co zawiera (stan na 2026-10-03) |
 |---|---|
 | [`research/00_analiza_koncowa.md`](./research/00_analiza_koncowa.md) | zakres v1, myfund i konkurencja, dane rynkowe i brokerzy, metodyka metryk, stan aplikacji, architektura docelowa, decyzje (ADR), plan wdrożenia, otwarte kwestie |
+| [`research/01_mockupy_labs.md`](./research/01_mockupy_labs.md) | mockupy funkcji do prezentacji (`/labs` we frontendzie, dane demonstracyjne): analiza luk UI, 23 ekrany, rekomendowana kolejność — szkic, nienormatywny |
 
 ## Czego tu nie ma
 

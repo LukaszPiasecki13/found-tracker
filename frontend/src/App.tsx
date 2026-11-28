@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react"
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom"
 import { ThemeProvider } from "@mui/material/styles"
 import CssBaseline from "@mui/material/CssBaseline"
@@ -15,6 +16,9 @@ import AccountChartsPage from "./pages/AccountChartsPage"
 import PocketComparisonPage from "./pages/PocketComparisonPage"
 import OperationsPage from "./pages/OperationsPage"
 
+// LABS: presentation mockups, public and backend-free (mock data only).
+const LabsApp = lazy(() => import("./labs/LabsApp"))
+
 
 function App() {
     return (
@@ -26,6 +30,14 @@ function App() {
             {/* Public routes */}
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
+            <Route
+              path="/labs/*"
+              element={
+                <Suspense fallback={null}>
+                  <LabsApp />
+                </Suspense>
+              }
+            />
 
             {/* Protected routes */}
             <Route
