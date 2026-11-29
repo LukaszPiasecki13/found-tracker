@@ -5,6 +5,7 @@
       "PowerShell(*)",
       "Edit(./**)",
       "Write(./**)",
+      "WebSearch",
       "Bash(pytest*)",
       "Bash(ruff check*)",
       "Bash(ruff format*)",
@@ -209,7 +210,21 @@
       "PowerShell(git archive*)",
       "PowerShell(git format-patch*)",
       "PowerShell(git checkout-index*)",
-      "PowerShell(git bundle*)"
+      "PowerShell(git bundle*)",
+      "Bash(git checkout -- *)",
+      "Bash(git checkout .*)",
+      "Bash(git checkout -f*)",
+      "Bash(git checkout --force*)",
+      "Bash(git switch -f*)",
+      "Bash(git switch --force*)",
+      "Bash(git switch --discard-changes*)",
+      "PowerShell(git checkout -- *)",
+      "PowerShell(git checkout .*)",
+      "PowerShell(git checkout -f*)",
+      "PowerShell(git checkout --force*)",
+      "PowerShell(git switch -f*)",
+      "PowerShell(git switch --force*)",
+      "PowerShell(git switch --discard-changes*)"
     ],
     "defaultMode": "auto"
   },
@@ -239,5 +254,13 @@
   },
   "enabledPlugins": {
     "ai-tools@ai-tools": true
+  },
+  "extraKnownMarketplaces": {
+    "ai-tools": {
+      "source": {
+        "source": "github",
+        "repo": "lukaszpiasecki13/ai-tools"
+      }
+    }
   }
 }
