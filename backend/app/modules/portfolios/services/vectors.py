@@ -213,31 +213,36 @@ class VectorCalculator:
         self, asset: Asset, ordered: Sequence[Operation]
     ) -> dict[date, Decimal]:
         """Decision DEC-03: the stored closes of the range. A history that does not
-        reach the first held day is backfilled from the provider first
+        reach the first held day (`reaches`: a first day on a weekend or a holiday
+        is carried over from the close before it, today's synthetic close does not
+        count) is backfilled from the provider first
         (`MarketDataService.backfill_closes` commits its own transaction, ADR-0015),
         then read again. A provider failure propagates as MarketDataUnavailableError."""
         start, end = self._start.date(), self._end.date()
-        history = self._read_closes(asset.id, start, end)
+        history, solid = self._read_closes(asset.id, start, end)
         first_held = max(start, naive_utc(ordered[0].operation_date).date())
-        if not reaches(history, first_held, start):
+        if not reaches(solid, first_held, start):
             # From the lookback on (a range opening on a weekend needs the close before
             # it); the provider's end is exclusive, so a single day asks for itself.
             lookback = start - timedelta(days=LOOKBACK_DAYS)
             end_exclusive = max(end, start + timedelta(days=1))
             self._market_data.backfill_closes([asset], lookback, end_exclusive)
-            history = self._read_closes(asset.id, start, end)
+            history, _ = self._read_closes(asset.id, start, end)
         return history
 
     def _read_closes(
         self, asset_id: int, start: date, end: date
-    ) -> dict[date, Decimal]:
+    ) -> tuple[dict[date, Decimal], list[date]]:
         """Stored closes for `start <= day < end`, one per day (the winning source),
         plus those of the days just before `start` (see `LOOKBACK_DAYS`); a
-        single-day range (`start == end`) reads that day."""
+        single-day range (`start == end`) reads that day. Also the days of the
+        closes that are not synthetic (a provider's or manual observation, not a
+        quote taken mid-session): only those say the history was fetched (ADR-0024)."""
         last = max(start, end - timedelta(days=1))
         first = start - timedelta(days=LOOKBACK_DAYS)
         series = self._prices.series(asset_id, from_date=first, to_date=last)
-        return {item.day: item.close for item in series.items}
+        closes = {item.day: item.close for item in series.items}
+        return closes, [item.day for item in series.items if not item.is_synthetic]
 
     def _current_close(self, asset: Asset) -> Decimal | None:
         """Decision DEC-14: the latest stored close while it is fresh, the provider's
@@ -276,20 +281,32 @@ class VectorCalculator:
 
     def _stored_rates(self, currency: str, target: str) -> dict[date, Decimal]:
         """Decision DEC-13: the stored daily rates of the pair, used only when they
-        reach the start of the range. The refresh stores today's rate alone, so a
-        short history would be stretched over the whole range by the fill; then the
-        provider's history is read instead, without storing it (no FX backfill yet)."""
+        reach the start of the range (today's synthetic rate does not count). The
+        refresh stores today's rate alone, so a short history would be stretched over
+        the whole range by the fill; then the provider's history is stored first
+        (`MarketDataService.backfill_fx_history` commits its own transaction,
+        ADR-0024) and read again - the next request finds it stored."""
         start, end = self._start.date(), self._end.date()
+        history, solid = self._read_rates(currency, target, start, end)
+        if reaches(solid, start, start):
+            return history
+        # The provider's end is exclusive: a single-day range still asks for its day.
+        first = start - timedelta(days=LOOKBACK_DAYS)
+        self._market_data.backfill_fx_history(
+            currency, target, first, max(end, start + timedelta(days=1))
+        )
+        return self._read_rates(currency, target, start, end)[0]
+
+    def _read_rates(
+        self, currency: str, target: str, start: date, end: date
+    ) -> tuple[dict[date, Decimal], list[date]]:
+        """Stored rates of the range plus the days just before `start`, and the days
+        of the rates that are not synthetic (today's rate the refresh stores is)."""
         last = max(start, end - timedelta(days=1))
         first = start - timedelta(days=LOOKBACK_DAYS)
         rows = self._fx.history(currency, target, from_date=first, to_date=last)
-        history = daily_rates(rows)
-        if reaches(history, start, start):
-            return history
-        # The provider's end is exclusive: a single-day range still asks for its day.
-        return self._market_data.fx_history(
-            currency, target, first, max(end, start + timedelta(days=1))
-        )
+        solid = [row.rate_date for row in rows if not row.is_synthetic]
+        return daily_rates(rows), solid
 
     def _current_rate(self, currency: str, target: str) -> Decimal | None:
         """Decision DEC-14 for rates: the stored rate while fresh, else the provider."""

@@ -7,7 +7,7 @@ Cross rates (through a third currency) are not composed here: `portfolios` build
 them from the direct and inverse rates this service returns.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -203,6 +203,40 @@ class FxRateService:
         )
         self.sync_cached_rate(source_currency)
         self.sync_cached_rate(target_currency)
+
+    def record_rates(
+        self,
+        source_currency: Currency,
+        target_currency: Currency,
+        rates: Mapping[date, Decimal],
+        *,
+        source: str,
+        is_synthetic: bool = False,
+    ) -> int:
+        """Store many days of one pair (a backfilled history) in one statement and
+        refresh the cached rates of both currencies once; returns how many days
+        were stored. Rates that do not fit the column are dropped.
+
+        No-commit core - transaction belongs to caller.
+        """
+        if source_currency.id == target_currency.id:
+            return 0
+        storable_rates: dict[date, Decimal] = {}
+        for day, raw in rates.items():
+            rate = storable(raw)
+            if rate is not None:
+                storable_rates[day] = rate
+        stored = self._rates.upsert_many(
+            from_id=source_currency.id,
+            to_id=target_currency.id,
+            source=source,
+            is_synthetic=is_synthetic,
+            rates=storable_rates,
+        )
+        if stored:
+            self.sync_cached_rate(source_currency)
+            self.sync_cached_rate(target_currency)
+        return stored
 
     def record_manual_rate_to_base(self, currency: Currency, rate: Decimal) -> None:
         """A hand-entered `exchange_rate` of a currency as today's manual rate to

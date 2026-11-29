@@ -48,6 +48,7 @@ const ProfitLine: React.FC<{ pocket: Pocket }> = ({ pocket }) => {
         {pocket.total_return_pct != null && (
           <> (TWR {formatPlainPercent(pocket.total_return_pct)})</>
         )}
+        {pocket.return_pending && <> (TWR w obliczaniu…)</>}
       </Typography>
     </Box>
   );

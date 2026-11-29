@@ -5,6 +5,7 @@ world lives in `app.infrastructure.market_data` and is injected by a module's
 `wiring.py`, so services stay testable without network access.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -47,8 +48,35 @@ class Quote:
         return None
 
 
-class MarketDataProvider(Protocol):
-    """Read contract of an external market-data source.
+class FxRateProvider(Protocol):
+    """Read contract of an exchange-rate source (Yahoo, NBP, ...).
+
+    Every provider or network failure is raised as `MarketDataUnavailableError`;
+    "the source does not quote this currency" is `None`/absent, not an error.
+    """
+
+    def fetch_fx_rate(self, from_code: str, to_code: str) -> Decimal | None:
+        """Units of `to_code` per one unit of `from_code`, or `None` when unknown."""
+        ...
+
+    def fetch_fx_rates(
+        self, from_codes: Sequence[str], to_code: str
+    ) -> dict[str, Decimal]:
+        """`fetch_fx_rate` of many currencies to one, in as few calls as the
+        source allows; a currency the source does not quote is absent."""
+        ...
+
+    def fetch_fx_close_history(
+        self, from_code: str, to_code: str, start: date, end: date
+    ) -> dict[date, Decimal]:
+        """Daily rates of `to_code` per one unit of `from_code` for
+        `start <= day < end` (`end` exclusive). Days without a rate are absent."""
+        ...
+
+
+class MarketDataProvider(FxRateProvider, Protocol):
+    """Read contract of an external market-data source (quotes, prices, closes
+    and - as every `FxRateProvider` - exchange rates).
 
     Every provider or network failure is raised as `MarketDataUnavailableError`;
     "the provider has no such instrument" is `None`/empty, not an error.
@@ -58,8 +86,11 @@ class MarketDataProvider(Protocol):
         """Quote for `ticker`, or `None` when the provider knows no such symbol."""
         ...
 
-    def fetch_fx_rate(self, from_code: str, to_code: str) -> Decimal | None:
-        """Units of `to_code` per one unit of `from_code`, or `None` when unknown."""
+    def fetch_prices(self, tickers: Sequence[str]) -> dict[str, Decimal]:
+        """The current price of many tickers in as few calls as the provider
+        allows (the cheap way to refresh prices; `fetch_quote` describes an
+        instrument). A ticker without a price - unknown, or failing on its own -
+        is absent; a failure of the whole request raises."""
         ...
 
     def fetch_close_history(
@@ -71,11 +102,12 @@ class MarketDataProvider(Protocol):
         """
         ...
 
-    def fetch_fx_close_history(
-        self, from_code: str, to_code: str, start: date, end: date
-    ) -> dict[date, Decimal]:
-        """Daily rates of `to_code` per one unit of `from_code` for
-        `start <= day < end` (`end` exclusive). Days without a rate are absent."""
+    def fetch_close_histories(
+        self, tickers: Sequence[str], start: date, end: date
+    ) -> dict[str, dict[date, Decimal]]:
+        """`fetch_close_history` of many tickers at once (fetched concurrently).
+        A ticker without a history is absent; any ticker's failure raises, so a
+        caller never stores a history with one asset silently missing."""
         ...
 
 

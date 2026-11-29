@@ -1,5 +1,6 @@
 """Test doubles for the market-data port - no test may reach the network."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -28,7 +29,10 @@ def make_quote(symbol: str = "AAPL", **overrides: Any) -> Quote:
 @dataclass
 class FakeMarketDataProvider:
     """In-memory `MarketDataProvider`. A symbol or currency code listed in
-    `failing` raises `MarketDataUnavailableError`, like a network failure."""
+    `failing` raises `MarketDataUnavailableError`, like a network failure. The
+    batch methods go through the single ones, so `calls` lists one entry per
+    ticker or pair whichever way it was asked; a failing ticker is absent from a
+    batch of prices or rates and fails a batch of histories, as the port says."""
 
     quotes: dict[str, Quote] = field(default_factory=dict)
     rates: dict[tuple[str, str], Decimal] = field(default_factory=dict)
@@ -50,6 +54,39 @@ class FakeMarketDataProvider:
         self.calls.append(("fx", from_code, to_code))
         self._fail_if_listed(from_code)
         return self.rates.get((from_code, to_code))
+
+    def fetch_prices(self, tickers: Sequence[str]) -> dict[str, Decimal]:
+        prices: dict[str, Decimal] = {}
+        for ticker in dict.fromkeys(tickers):
+            try:
+                quote = self.fetch_quote(ticker)
+            except MarketDataUnavailableError:
+                continue
+            if quote is not None and quote.price is not None:
+                prices[ticker] = quote.price
+        return prices
+
+    def fetch_fx_rates(
+        self, from_codes: Sequence[str], to_code: str
+    ) -> dict[str, Decimal]:
+        rates: dict[str, Decimal] = {}
+        for code in from_codes:
+            try:
+                rate = self.fetch_fx_rate(code, to_code)
+            except MarketDataUnavailableError:
+                continue
+            if rate is not None:
+                rates[code] = rate
+        return rates
+
+    def fetch_close_histories(
+        self, tickers: Sequence[str], start: date, end: date
+    ) -> dict[str, dict[date, Decimal]]:
+        histories = {
+            ticker: self.fetch_close_history(ticker, start, end)
+            for ticker in dict.fromkeys(tickers)
+        }
+        return {ticker: closes for ticker, closes in histories.items() if closes}
 
     def fetch_close_history(
         self, ticker: str, start: date, end: date

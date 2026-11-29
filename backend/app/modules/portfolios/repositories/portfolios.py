@@ -42,6 +42,11 @@ class PortfolioRepository(SQLRepository):
             stmt = stmt.where(Portfolio.name == name)
         return list(self.session.execute(stmt).unique().scalars())
 
+    def list_all(self) -> list[Portfolio]:
+        """Every owner's portfolios, oldest first (the background rebuild of the
+        daily rows walks them all)."""
+        return list(self.session.scalars(select(Portfolio).order_by(Portfolio.id)))
+
     def list_ids(self) -> list[tuple[int, int]]:
         """`(portfolio id, owner id)` of every portfolio, for a job over all of them."""
         stmt = select(Portfolio.id, Portfolio.owner_id).order_by(Portfolio.id)

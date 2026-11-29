@@ -28,8 +28,12 @@ QUOTE_TYPE_ASSET_TYPES: dict[str, str] = {"ETF": "etf"}
 SOURCE_MANUAL = MANUAL_SOURCE
 SOURCE_YAHOO = "yahoo"
 SOURCE_BONDS = "bonds"
-# Providers the module can write today; `manual` outranks them all.
-KNOWN_PROVIDER_SOURCES: frozenset[str] = frozenset({SOURCE_YAHOO, SOURCE_BONDS})
+SOURCE_NBP = "nbp"
+# Providers the module can write today; `manual` outranks them all. Two
+# providers on the same day are ranked by name (`nbp` before `yahoo`).
+KNOWN_PROVIDER_SOURCES: frozenset[str] = frozenset(
+    {SOURCE_YAHOO, SOURCE_BONDS, SOURCE_NBP}
+)
 
 # An observation older than this many days marks a price or rate as stale.
 STALE_AFTER_DAYS = 7

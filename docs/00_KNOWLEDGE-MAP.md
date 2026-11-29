@@ -45,7 +45,7 @@ Wiedza dzieli się na **warstwy według roli**. Przy sprzeczności wygrywa warst
 
 ## ADR-y techniczne
 
-Numeracja w `docs/technical/adr/`, niezależna od biznesowych. Status ADR-a żyje w front-matterze (`status:`). ADR-y 0013–0017 i 0019–0020 mają status **Accepted**; 0018 (import), 0021, 0022 oraz 0001–0012 są `Proposed` — status zmienia człowiek.
+Numeracja w `docs/technical/adr/`, niezależna od biznesowych. Status ADR-a żyje w front-matterze (`status:`). ADR-y 0013–0017 i 0019–0020 mają status **Accepted**; 0018 (import), 0021, 0022, 0024 oraz 0001–0012 są `Proposed` — status zmienia człowiek.
 
 | Dokument | Decyzja |
 |---|---|
@@ -72,6 +72,7 @@ Numeracja w `docs/technical/adr/`, niezależna od biznesowych. Status ADR-a żyj
 | [`0021`](./technical/adr/0021-tolerancja-ujemnego-salda-przy-zakupie.md) | Zakup może zejść najwyżej 0,50 poniżej zera salda; reszta operacji nie (propozycja) |
 | [`0022`](./technical/adr/0022-tickery-i-wycena-bez-notowan.md) | Tickery zostają jak przychodzą z importu; walor bez notowań wyceniany po cenach transakcji; odstępstwo od 0015 czasowe (propozycja) |
 | [`0023`](./technical/adr/0023-benchmark-jako-asset-index.md) | Benchmark jako Asset z `asset_type="index"`, pełne reużycie pipeline'u cen, brak migracji (propozycja) |
+| [`0024`](./technical/adr/0024-dane-rynkowe-poza-zadaniem-nbp-batch-cache.md) | Żądanie nie czeka na dostawcę: przebudowa snapshotów i backfill w tle, kursy z NBP + fallback Yahoo, zbiorcze pobieranie i cache, cache zapytań we froncie (propozycja) |
 
 ## L2 — Kontrakty
 

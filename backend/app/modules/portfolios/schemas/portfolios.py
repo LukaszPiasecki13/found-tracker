@@ -70,8 +70,9 @@ class PortfolioSummaryResponse(PortfolioResponse):
 
     `total_return_pct` is the cumulative time-weighted return since the first
     operation (ADR-0004), `return_method` names how it was computed; both are
-    `null` when it cannot be told (no history of closes, an asset in another
-    currency than the portfolio's, no current valuation).
+    `null` when it cannot be told (no history of closes, no current valuation).
+    `return_pending` says the return is `null` only for now: an asset's price
+    history is being fetched in the background (ADR-0024) - read it again soon.
     """
 
     positions_value: RoundedValue | None
@@ -79,6 +80,7 @@ class PortfolioSummaryResponse(PortfolioResponse):
     total_profit_loss: RoundedValue | None
     total_return_pct: RoundedPercent | None
     return_method: str | None = None
+    return_pending: bool = False
     total_fees: RoundedFees
     realized_pnl: RoundedValue = Decimal(0)
     rate_missing: bool = False

@@ -1,16 +1,20 @@
-"""Daily snapshots and the portfolio's time-weighted return (ADR-0004, ADR-0016).
+"""Daily snapshots and the portfolio's time-weighted return (ADR-0004, ADR-0016,
+ADR-0024).
 
 `SnapshotService` keeps `portfolios_daily` current for one portfolio and turns it
 into the cumulative return. A write of an operation only marks the portfolio
-`dirty_from` (in its own transaction); the rows are rebuilt lazily here, on the
-next read: from the first stale day to yesterday, under a row lock on the
-portfolio. Today is never stored - it is added live from the current valuation.
+`dirty_from` (in its own transaction); the rows are rebuilt by `refresh`, a
+background job (the day's market-data refresh, or one a read schedules when it
+finds the rows stale): from the first stale day to yesterday, under a row lock on
+the portfolio. Today is never stored - it is added live from the current
+valuation.
 
-Closes come from the `assets` history (`PriceService`, ADR-0015); the provider's
-daily closes for the days being built are stored first (`backfill_closes`), so a
-later read only ever fetches the days that are new. Anything that makes the
-number unreliable - an asset quoted in another currency than the portfolio (no
-historical FX yet), a missing close, a provider failure - gives no return at all
+Closes come from the `assets` history (`PriceService`, ADR-0015); `refresh`
+stores the provider's daily closes for the days being built first
+(`backfill_closes`). A read (`twr`) never calls the provider: it completes stale
+rows in memory from the stored closes, and reports the return as pending when a
+held asset's history is not stored yet. Anything that makes the number
+unreliable - a missing close, a provider failure - gives no return at all
 (`None`), never a wrong one, and stores nothing.
 """
 
@@ -24,9 +28,10 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.market_data import MarketDataUnavailableError
 from app.core.utils import utc_today
+from app.modules.assets.constants import SOURCE_YAHOO
 from app.modules.assets.models import Asset
 from app.modules.assets.services.market_data import MarketDataService
-from app.modules.assets.services.prices import PriceService
+from app.modules.assets.services.prices import PriceQuote, PriceService
 from app.modules.portfolios.domain import (
     TWR_METHOD,
     Closes,
@@ -76,14 +81,37 @@ def _row(stored: PortfolioDaily) -> DailyRow:
 
 @dataclass(frozen=True, slots=True)
 class TwrResult:
-    """The cumulative time-weighted return in percent and how it was computed."""
+    """The cumulative time-weighted return in percent and how it was computed.
 
-    pct: Decimal
+    `pending` (with no `pct`) means the return cannot be told yet: a held asset's
+    stored price history does not reach the days to build, and the background
+    `refresh` fetches it (ADR-0024)."""
+
+    pct: Decimal | None
     method: str = TWR_METHOD
+    pending: bool = False
+
+
+TWR_PENDING = TwrResult(pct=None, pending=True)
+
+
+class _HistoryMissingError(Exception):
+    """A held asset's stored closes do not reach the days to build."""
+
+
+# Portfolios (by id) whose background rebuild found a gap in the closes that the
+# provider could not fill, and the day it did. Until the day ends their return is
+# unknown (`None`), not pending: waiting would be for nothing. Per process, like the
+# provider cache; a restart just tries once more.
+_UNFILLABLE: dict[int, date] = {}
 
 
 class SnapshotService:
-    """Daily rows and the return of the owner's portfolios."""
+    """Daily rows and the return of the owner's portfolios.
+
+    Two paths (ADR-0024): `twr` serves a request and reads only the database;
+    `refresh` runs in the background, fetches the provider's closes of the days
+    it builds and stores the rows."""
 
     def __init__(
         self,
@@ -108,7 +136,12 @@ class SnapshotService:
     ) -> TwrResult | None:
         """The portfolio's cumulative return since its first operation, in
         percent; `None` when it cannot be told (no operations, no current value,
-        a missing close, a provider failure).
+        a missing close, a database error), `TWR_PENDING` while a held asset's
+        price history waits for the background `refresh`.
+
+        Never calls the provider and stores nothing: stored rows that do not
+        reach yesterday are completed in memory from the stored closes, by the
+        same rules `refresh` stores them with.
 
         Two approximations keep an otherwise unknowable portfolio computable, and
         name themselves in `method`: an asset with no market price at all is valued
@@ -122,31 +155,20 @@ class SnapshotService:
         if not history:
             return None
         assets = _assets_of(history)
-        foreign = {
-            asset.id
-            for asset in assets
-            if asset.currency_id != portfolio.base_currency_id
-        }
+        foreign = _foreign(portfolio, assets)
         dated = _dated(history)
         today = self._today()
-        yesterday = today - _ONE_DAY
         try:
             # A failed statement (the database's statement timeout, a lock) must
             # not fail the whole list: the return is simply not known now. The
             # session is rolled back first, or every later query of the request
             # would fail on the aborted transaction too.
             with self._daily.recover_on_db_error():
-                first_day = dated[0].day
-                if not self._is_current(
-                    portfolio, first_day, yesterday
-                ) and not self._rebuild(
-                    portfolio, assets, foreign, first_day, yesterday
-                ):
-                    return None
-                # After the rebuild: it is what fetches an asset's missing history.
-                priceless = self._priceless(assets)
-                stored = self._daily.last_row(portfolio.id)
-                previous = _row(stored) if stored is not None else None
+                quotes = self._prices.latest_quotes(assets)
+                previous = self._previous_row(
+                    portfolio, dated, assets, foreign, quotes, today - _ONE_DAY
+                )
+                priceless = {asset.id for asset in assets} - set(quotes)
                 if priceless or foreign:
                     index = self._index_today(dated, assets, foreign, previous, today)
                 else:
@@ -155,13 +177,125 @@ class SnapshotService:
                         Decimal(0),
                     )
                     index = self._builder.index_after(previous, flow, current_value)
-        except MarketDataUnavailableError, PortfolioDomainError, SQLAlchemyError:
+        except _HistoryMissingError:
+            return TWR_PENDING
+        except PortfolioDomainError, SQLAlchemyError:
             logger.info(
                 "Return of portfolio %s not computed", portfolio.id, exc_info=True
             )
             return None
         method = twr_method(last_trade=bool(priceless), trade_fx=bool(foreign))
         return TwrResult(return_pct(index), method)
+
+    def refresh(self, portfolio: Portfolio) -> bool:
+        """Store the portfolio's daily rows from the first stale day to yesterday,
+        after storing the provider's closes of those days (`backfill_closes`).
+        `True` when the rows are current afterwards. A provider failure, a missing
+        close or a database error is logged and leaves the rows for the next run; a
+        gap the provider cannot fill is remembered for the day (`_UNFILLABLE`).
+
+        The background path (ADR-0024): a request never waits for it."""
+        history = self._operations.list_by_portfolio(portfolio.id)
+        if not history:
+            return True
+        assets = _assets_of(history)
+        foreign = _foreign(portfolio, assets)
+        first_day = _dated(history)[0].day
+        yesterday = self._today() - _ONE_DAY
+        try:
+            with self._daily.recover_on_db_error():
+                current = self._is_current(
+                    portfolio, first_day, yesterday
+                ) or self._rebuild(portfolio, assets, foreign, first_day, yesterday)
+        except PortfolioDomainError:
+            _UNFILLABLE[portfolio.id] = self._today()
+            logger.info(
+                "Daily rows of portfolio %s not rebuilt", portfolio.id, exc_info=True
+            )
+            return False
+        except MarketDataUnavailableError, SQLAlchemyError:
+            logger.info(
+                "Daily rows of portfolio %s not rebuilt", portfolio.id, exc_info=True
+            )
+            return False
+        if current:
+            _UNFILLABLE.pop(portfolio.id, None)
+        return current
+
+    def refresh_stale(self, owner_id: int | None = None) -> int:
+        """`refresh` every portfolio of `owner_id`, or of every owner when `None`;
+        returns how many are current afterwards."""
+        portfolios = (
+            self._portfolios.list_all()
+            if owner_id is None
+            else self._portfolios.list_by_owner(owner_id)
+        )
+        return sum(1 for portfolio in portfolios if self.refresh(portfolio))
+
+    def _previous_row(
+        self,
+        portfolio: Portfolio,
+        dated: list[DatedOperation],
+        assets: list[Asset],
+        foreign: set[int],
+        quotes: dict[int, PriceQuote],
+        yesterday: date,
+    ) -> DailyRow | None:
+        """The row of yesterday (or of the last day before it): the stored one when
+        the rows are current, else built in memory on top of the last row still
+        valid - what `refresh` would store, without storing it. Raises
+        _HistoryMissingError, PortfolioDomainError."""
+        first_day = dated[0].day
+        if self._is_current(portfolio, first_day, yesterday):
+            stored = self._daily.last_row(portfolio.id)
+            return _row(stored) if stored is not None else None
+        kept = self._daily.last_row(portfolio.id, before=portfolio.dirty_from)
+        previous = _row(kept) if kept is not None else None
+        start = kept.day + _ONE_DAY if kept is not None else first_day
+        if start > yesterday:
+            return previous
+        waiting_is_pointless = _UNFILLABLE.get(portfolio.id) == self._today()
+        if not waiting_is_pointless and self._history_missing(
+            dated, assets, quotes, start, yesterday
+        ):
+            raise _HistoryMissingError
+        rows = self._build(dated, assets, foreign, start, yesterday, kept)
+        return rows[-1] if rows else previous
+
+    def _history_missing(
+        self,
+        dated: list[DatedOperation],
+        assets: list[Asset],
+        quotes: dict[int, PriceQuote],
+        start: date,
+        end: date,
+    ) -> bool:
+        """Whether an asset priced by the provider has no close within `_LOOKBACK`
+        before the first day of `start..end` it is traded by: only the background
+        `refresh` may fetch that history. An asset without any close is valued at
+        its last trade, by `refresh` as much as here, so it needs nothing; one priced
+        by hand or by the bond feed has no provider history to wait for."""
+        first_trade: dict[int, date] = {}
+        for item in dated:
+            asset_id = item.operation.asset_id
+            if asset_id is not None:
+                earliest = first_trade.get(asset_id, item.day)
+                first_trade[asset_id] = min(item.day, earliest)
+        for asset in assets:
+            quote = quotes.get(asset.id)
+            if (
+                quote is None
+                or quote.source != SOURCE_YAHOO
+                or asset.id not in first_trade
+            ):
+                continue
+            needed = max(start, first_trade[asset.id])
+            if needed > end:
+                continue
+            close = self._prices.find_close(asset.id, needed)
+            if close is None or needed - close.price_date > _LOOKBACK:
+                return True
+        return False
 
     def _index_today(
         self,
@@ -180,11 +314,6 @@ class SnapshotService:
         if rows:
             return rows[-1].twr_index
         return previous.twr_index if previous else Decimal(1)
-
-    def _priceless(self, assets: list[Asset]) -> set[int]:
-        """The assets that have no close at all (the provider does not know them)."""
-        quotes = self._prices.latest_quotes(assets)
-        return {asset.id for asset in assets if asset.id not in quotes}
 
     # --- Rebuild ---
 
@@ -301,6 +430,13 @@ def _assets_of(history: list[Operation]) -> list[Asset]:
         if operation.asset is not None:
             seen[operation.asset.id] = operation.asset
     return list(seen.values())
+
+
+def _foreign(portfolio: Portfolio, assets: list[Asset]) -> set[int]:
+    """The assets quoted in another currency than the portfolio's."""
+    return {
+        asset.id for asset in assets if asset.currency_id != portfolio.base_currency_id
+    }
 
 
 def _dated(history: list[Operation]) -> list[DatedOperation]:

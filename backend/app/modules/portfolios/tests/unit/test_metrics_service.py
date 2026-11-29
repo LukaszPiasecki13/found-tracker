@@ -88,14 +88,16 @@ def _asset_id(ticker: str) -> int:
 class FakeStore:
     """The stored history the vectors read - `PriceService` and `FxRateService` -
     and the `MarketDataService` calls they may make, over `FakePrices` as the
-    provider. A backfill copies the provider's closes into the store; the current
-    price is stored on the day asked for, as the daily refresh would have done
-    (DEC-01, DEC-03, DEC-14)."""
+    provider. A backfill copies the provider's closes (or rates) into the store;
+    the current price is stored on the day asked for, as the daily refresh would
+    have done (DEC-01, DEC-03, DEC-14)."""
 
     provider: FakePrices
     operations: list[SimpleNamespace] = field(default_factory=list)
     stored: dict[str, dict[date, Decimal]] = field(default_factory=dict)
     stored_fx: dict[str, dict[date, Decimal]] = field(default_factory=dict)
+    # Stored closes taken mid-session (what the daily refresh writes for today).
+    synthetic: dict[str, set[date]] = field(default_factory=dict)
 
     def _ticker(self, asset_id: int) -> str:
         for operation in self.operations:
@@ -109,7 +111,11 @@ class FakeStore:
     ) -> SimpleNamespace:
         closes = self.stored.get(self._ticker(asset_id), {})
         items = [
-            SimpleNamespace(day=day, close=close)
+            SimpleNamespace(
+                day=day,
+                close=close,
+                is_synthetic=day in self.synthetic.get(self._ticker(asset_id), set()),
+            )
             for day, close in sorted(closes.items())
             if from_date <= day <= to_date
         ]
@@ -138,10 +144,12 @@ class FakeStore:
     def current_price(self, ticker: str) -> Decimal | None:
         return self.provider.current_price(ticker)
 
-    def fx_history(
+    def backfill_fx_history(
         self, from_code: str, to_code: str, start: date, end: date
-    ) -> dict[date, Decimal]:
-        return self.provider.fx_history(from_code, to_code, start, end)
+    ) -> int:
+        rates = self.provider.fx_history(from_code, to_code, start, end)
+        self.stored_fx.setdefault(f"{from_code}{to_code}", {}).update(rates)
+        return len(rates)
 
     def current_fx_rate(self, from_code: str, to_code: str) -> Decimal | None:
         return self.provider.current_fx_rate(from_code, to_code)
@@ -158,7 +166,9 @@ class FakeStore:
     ) -> list[SimpleNamespace]:
         rates = self.stored_fx.get(f"{from_code}{to_code}", {})
         return [
-            SimpleNamespace(rate_date=day, rate=rate, source="yahoo")
+            SimpleNamespace(
+                rate_date=day, rate=rate, source="yahoo", is_synthetic=False
+            )
             for day, rate in sorted(rates.items())
             if (from_date is None or day >= from_date)
             and (to_date is None or day <= to_date)
@@ -884,6 +894,54 @@ def test_a_stored_rate_history_that_starts_late_is_not_stretched_over_the_range(
     assert ("fx_history", "USDPLN") in prices.calls
 
 
+def test_a_backfilled_rate_history_is_read_from_the_store_next_time(
+    operation_repo: MagicMock, prices: FakePrices
+) -> None:
+    """ADR-0024: the provider's rates of the range are stored, so the next request
+    does not ask for them again."""
+    operations = [
+        _op("buy", _at(1), ticker="AAA", currency="USD", quantity="1", price="10")
+    ]
+    operation_repo.list_by_owner.return_value = operations
+    prices.history = {"AAA": {date(2025, 1, day): D("10") for day in range(1, 7)}}
+    prices.fx_rates = {"USDPLN": {date(2025, 1, day): D("4") for day in range(1, 7)}}
+    store = FakeStore(prices, operations)
+    service = MetricsService(operation_repo, store, store, store)
+
+    first = service.portfolio_vectors(1, _query('["assets"]'))
+    assert ("fx_history", "USDPLN") in prices.calls
+    prices.calls.clear()
+    second = service.portfolio_vectors(1, _query('["assets"]'))
+
+    assert ("fx_history", "USDPLN") not in prices.calls
+    assert first.root["assets"] == second.root["assets"]
+
+
+def test_a_history_starting_after_a_weekend_is_not_backfilled_again(
+    operation_repo: MagicMock, prices: FakePrices
+) -> None:
+    """ADR-0024: a range starting on a Saturday carries Friday's close over it
+    (the lookback fetches it); that is a complete history, not one to fetch on every
+    request."""
+    operations = [_op("buy", _at(4), ticker="AAA", quantity="1", price="10")]
+    operation_repo.list_by_owner.return_value = operations
+    prices.history = {"AAA": {date(2025, 1, day): D("10") for day in (3, 6, 7, 8)}}
+    prices.current = {"AAA": D("10")}
+    store = FakeStore(prices, operations)
+    service = MetricsService(operation_repo, store, store, store)
+
+    service.portfolio_vectors(
+        1, _query('["assets"]', start="2025-01-04", end="2025-01-08")
+    )
+    assert ("history", "AAA") in prices.calls
+    prices.calls.clear()
+    service.portfolio_vectors(
+        1, _query('["assets"]', start="2025-01-04", end="2025-01-08")
+    )
+
+    assert ("history", "AAA") not in prices.calls
+
+
 # --- benchmarks (DEC-05, AC-03, AC-04: comparison benchmarks on portfolio_vectors) ---
 
 
@@ -978,3 +1036,28 @@ def test_benchmarks_skips_a_ticker_the_service_does_not_know(
     )
 
     assert calculator.benchmarks() == {}
+
+
+def test_todays_synthetic_close_alone_does_not_stand_for_the_history(
+    operation_repo: MagicMock, prices: FakePrices
+) -> None:
+    """The daily refresh stores today's quote; an asset bought a few days ago must
+    still get its provider history, not today's price stretched backwards."""
+    operations = [_op("buy", _at(5), ticker="AAA", quantity="1", price="10")]
+    operation_repo.list_by_owner.return_value = operations
+    prices.history = {"AAA": {date(2025, 1, day): D("10") for day in (5, 6)}}
+    prices.current = {"AAA": D("25")}
+    store = FakeStore(
+        prices,
+        operations,
+        stored={"AAA": {date(2025, 1, 7): D("25")}},
+        synthetic={"AAA": {date(2025, 1, 7)}},
+    )
+
+    body = MetricsService(operation_repo, store, store, store).portfolio_vectors(
+        1, _query('["assets"]')
+    )
+
+    assert ("history", "AAA") in prices.calls
+    # Held from the 5th: 10 on the 5th and 6th (the provider's), 25 today.
+    assert body.root["assets"] == {"AAA": [0.0] * 4 + [10.0, 10.0, 25.0]}

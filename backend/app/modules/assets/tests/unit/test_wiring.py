@@ -1,6 +1,7 @@
 from unittest.mock import MagicMock
 
 from app.infrastructure.market_data import YahooFinanceProvider
+from app.infrastructure.market_data.nbp import NbpFxProvider
 from app.modules.assets import wiring
 from app.modules.assets.services import (
     AssetClassService,
@@ -10,6 +11,10 @@ from app.modules.assets.services import (
     MarketDataService,
     PriceService,
 )
+
+# The root conftest replaces `wiring.build_fx_sources` for every test (no NBP
+# traffic); this is the real one.
+_real_build_fx_sources = wiring.build_fx_sources
 
 
 def test_builders_assemble_every_service_on_one_session() -> None:
@@ -39,3 +44,13 @@ def test_builders_assemble_every_service_on_one_session() -> None:
 
 def test_production_provider_is_yahoo_finance() -> None:
     assert isinstance(wiring.build_market_data_provider(), YahooFinanceProvider)
+
+
+def test_exchange_rates_come_from_nbp_first_then_the_market_data_provider() -> None:
+    provider = wiring.build_market_data_provider()
+
+    sources = _real_build_fx_sources(provider)
+
+    assert [name for name, _ in sources] == ["nbp", "yahoo"]
+    assert isinstance(sources[0][1], NbpFxProvider)
+    assert sources[1][1] is provider

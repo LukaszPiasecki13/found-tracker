@@ -120,6 +120,18 @@ class CurrencyCodes:
                 return code
 
 
+@pytest.fixture(autouse=True)
+def _no_real_fx_sources(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reaches NBP: the exchange-rate sources are whatever market-data
+    provider the test installed (`build_fx_sources` itself is tested directly)."""
+    from app.modules.assets import wiring
+    from app.modules.assets.constants import SOURCE_YAHOO
+
+    monkeypatch.setattr(
+        wiring, "build_fx_sources", lambda provider: ((SOURCE_YAHOO, provider),)
+    )
+
+
 @pytest.fixture
 def integration_session() -> Generator[Session]:
     """Session whose commits only release a savepoint; the outer transaction is

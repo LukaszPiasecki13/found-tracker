@@ -6,6 +6,7 @@ value it expects: `price(ticker, day) = base * (1 + DAILY_DRIFT * days)` where
 real exchange. Exchange rates are constant over time (`USD_PER_UNIT`).
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
@@ -98,8 +99,24 @@ class StubMarketDataProvider:
             previous_close=price,
         )
 
+    def fetch_prices(self, tickers: Sequence[str]) -> dict[str, Decimal]:
+        prices = {t: price_on(t, last_trading_day(self.today)) for t in tickers}
+        return {ticker: price for ticker, price in prices.items() if price is not None}
+
     def fetch_fx_rate(self, from_code: str, to_code: str) -> Decimal | None:
         return rate(from_code, to_code)
+
+    def fetch_fx_rates(
+        self, from_codes: Sequence[str], to_code: str
+    ) -> dict[str, Decimal]:
+        rates = {code: rate(code, to_code) for code in from_codes}
+        return {code: value for code, value in rates.items() if value is not None}
+
+    def fetch_close_histories(
+        self, tickers: Sequence[str], start: date, end: date
+    ) -> dict[str, dict[date, Decimal]]:
+        histories = {t: self.fetch_close_history(t, start, end) for t in tickers}
+        return {ticker: closes for ticker, closes in histories.items() if closes}
 
     def fetch_close_history(
         self, ticker: str, start: date, end: date

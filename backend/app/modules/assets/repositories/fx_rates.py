@@ -4,6 +4,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
 
 from app.infrastructure.sql.repository import SQLRepository
 from app.modules.assets.constants import SOURCE_MANUAL
@@ -53,6 +54,45 @@ class FxRateRepository(SQLRepository):
             row.fetched_at = datetime.now().astimezone()
         self.flush()
         return row
+
+    def upsert_many(
+        self,
+        *,
+        from_id: int,
+        to_id: int,
+        source: str,
+        is_synthetic: bool,
+        rates: dict[date, Decimal],
+    ) -> int:
+        """Insert or overwrite many days of one pair and source in one statement
+        (the rule of `upsert`, one round trip instead of one per day). Returns how
+        many days were written."""
+        if not rates:
+            return 0
+        statement = insert(FxRate).values(
+            [
+                {
+                    "from_currency_id": from_id,
+                    "to_currency_id": to_id,
+                    "rate_date": day,
+                    "rate": rate,
+                    "source": source,
+                    "is_synthetic": is_synthetic,
+                }
+                for day, rate in rates.items()
+            ]
+        )
+        statement = statement.on_conflict_do_update(
+            constraint="uq_assets_fx_rate_pair_date_source",
+            set_={
+                "rate": statement.excluded.rate,
+                "is_synthetic": statement.excluded.is_synthetic,
+                "fetched_at": func.now(),
+            },
+        )
+        self.session.execute(statement)
+        self.flush()
+        return len(rates)
 
     def list_pair(
         self,
