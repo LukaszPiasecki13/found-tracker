@@ -21,6 +21,7 @@ import app.infrastructure.sql.models_registry  # noqa: F401
 from app.core.config import get_settings
 from app.core.dependencies import sql_factory
 from app.core.passwords import hash_password
+from app.modules.assets import wiring as assets_wiring
 from app.modules.assets.models import Asset, AssetClass, Currency
 from app.modules.core_data.models import User
 from app.modules.portfolios.models import Operation, Portfolio, Position
@@ -215,6 +216,20 @@ def _create_operation(
     return operation
 
 
+def _seed_rate_history(session: Session, currency_map: dict[str, Currency]) -> None:
+    """Record every seeded rate as today's manual rate to the system currency.
+
+    The rate history, not the cached `exchange_rate` column, says whether a
+    currency has a rate (ADR-0015): without it the valuation treats every seeded
+    non-USD currency as "rate missing". Idempotent per day.
+    """
+    fx_rates = assets_wiring.build_fx_rate_service(session)
+    for currency_seed in CURRENCIES:
+        currency = currency_map[currency_seed.code]
+        fx_rates.record_manual_rate_to_base(currency, currency_seed.exchange_rate)
+    session.flush()
+
+
 def seed_database(session: Session) -> None:
     currency_map: dict[str, Currency] = {}
     asset_class_map: dict[str, AssetClass] = {}
@@ -241,6 +256,8 @@ def seed_database(session: Session) -> None:
         )
         _set_attr(currency, "exchange_rate", currency_seed.exchange_rate)
         session.flush()
+
+    _seed_rate_history(session, currency_map)
 
     for asset_class_seed in ASSET_CLASSES:
         asset_class_map[asset_class_seed.name] = _upsert_asset_class(
