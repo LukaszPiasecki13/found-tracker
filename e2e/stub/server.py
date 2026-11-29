@@ -22,6 +22,7 @@ from app.core.rate_limit import limiter
 from app.core.utils import utc_today
 from app.modules.assets import entrypoints as assets_entrypoints
 from app.modules.assets import wiring as assets_wiring
+from app.modules.assets.constants import SOURCE_YAHOO
 from app.modules.assets.exceptions import CurrencyAlreadyExistsError
 from app.modules.assets.schemas.currencies import CurrencyCreateRequest
 from stub.market_data import StubBondDataProvider, StubMarketDataProvider
@@ -76,6 +77,9 @@ def main() -> None:
         today=utc_today()
     )
     assets_wiring.build_bond_data_provider = StubBondDataProvider
+    # NBP is a real network source (ADR-0024): the suite's exchange rates come from
+    # the stub provider alone.
+    assets_wiring.build_fx_sources = lambda provider: ((SOURCE_YAHOO, provider),)
     # Every test registers its own user from one address: the per-IP limits of
     # sign-up, login and refresh would throttle the suite, not exercise it.
     limiter.enabled = False
