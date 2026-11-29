@@ -69,11 +69,21 @@ export function formatQuantity(value: number | string | null | undefined): strin
   return numberFormatter({ maximumFractionDigits: 8 }).format(amount);
 }
 
-/** Signed percent with two decimals: +1.23%, -4.50%. */
+/** Percent with a decimal comma and a fixed number of decimals: 12,50%. */
+export function formatPlainPercent(
+  value: number | string | null | undefined,
+  fractionDigits = 2
+): string {
+  const amount = toNumber(value);
+  if (amount == null) return NO_VALUE;
+  return `${formatNumber(amount, fractionDigits)}%`;
+}
+
+/** Signed percent with two decimals: +1,23%, -4,50%. */
 export function formatPercent(value: number | string | null | undefined): string {
   const amount = toNumber(value);
   if (amount == null) return NO_VALUE;
-  return `${amount >= 0 ? '+' : ''}${amount.toFixed(2)}%`;
+  return `${amount >= 0 ? '+' : ''}${formatPlainPercent(amount)}`;
 }
 
 /** Short axis label: 1.2M, 3.4k, 950. */
@@ -87,7 +97,7 @@ export function formatCompact(value: number): string {
 /** Axis label for a percent series. */
 export function formatAxisPercent(value: number | null | undefined): string {
   if (value == null || !Number.isFinite(value)) return '';
-  return `${value.toFixed(1)}%`;
+  return formatPlainPercent(value, 1);
 }
 
 /** A date (`YYYY-MM-DD` or ISO timestamp) as DD.MM.YYYY. Parsed by dayjs, not `new Date`,

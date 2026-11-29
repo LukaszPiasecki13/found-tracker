@@ -28,4 +28,10 @@ describe('tooltipValue', () => {
     expect(tooltipValue(null, 'PLN')).toBe('—');
     expect(tooltipValue(undefined)).toBe('—');
   });
+
+  it('puts a percent sign on percent series, whatever the currency', () => {
+    expect(tooltipValue(0.336, undefined, true)).toBe('0,34%');
+    expect(tooltipValue(-12.5, 'PLN', true)).toBe('-12,50%');
+    expect(tooltipValue(null, undefined, true)).toBe('—');
+  });
 });

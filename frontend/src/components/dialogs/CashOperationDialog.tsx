@@ -13,6 +13,7 @@ import {
 } from '@mui/material';
 import dayjs from 'dayjs';
 import { useCreateOperation } from '../../hooks/useOperations';
+import { parseDecimalInput } from '../../lib/trade';
 
 interface CashOperationDialogProps {
   open: boolean;
@@ -28,17 +29,21 @@ const CashOperationDialog: React.FC<CashOperationDialogProps> = ({ open, onClose
   const createOperationMutation = useCreateOperation();
 
   const operationType = tabValue === 0 ? 'deposit' : 'withdrawal';
+  // The ledger refuses a zero or negative cash amount (INVALID_OPERATION); `min` on the
+  // input does not stop a typed "0" or "-5" from being submitted.
+  const parsedAmount = parseDecimalInput(amount);
+  const isAmountValid = parsedAmount !== null && parsedAmount > 0;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!amount) return;
+    if (!isAmountValid) return;
 
     try {
       await createOperationMutation.mutateAsync({
         portfolio_id: pocketId,
         operation_type: operationType,
-        amount: parseFloat(amount),
+        amount: parsedAmount,
         fee: 0,
         operation_date: operationDate,
         notes,
@@ -111,7 +116,7 @@ const CashOperationDialog: React.FC<CashOperationDialogProps> = ({ open, onClose
           <Button
             type="submit"
             variant="contained"
-            disabled={createOperationMutation.isPending || !amount}
+            disabled={createOperationMutation.isPending || !isAmountValid}
           >
             {createOperationMutation.isPending ? (
               <CircularProgress size={24} />

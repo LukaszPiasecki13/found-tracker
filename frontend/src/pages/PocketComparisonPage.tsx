@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useMemo } from 'react';
 import {
   Box,
   Typography,
@@ -12,6 +12,7 @@ import {
   Button,
 } from '@mui/material';
 import dayjs from 'dayjs';
+import { useSearchParams } from 'react-router-dom';
 
 import { usePockets } from '../hooks/usePockets';
 import { useManyPocketVectors } from '../hooks/usePocketVectors';
@@ -47,10 +48,37 @@ const toggle = (list: string[], item: string, max: number): string[] => {
 };
 
 const PocketComparisonPage: React.FC = () => {
-  const [startDate, setStartDate] = useState(dayjs().subtract(1, 'year').format('YYYY-MM-DD'));
-  const [endDate, setEndDate] = useState(dayjs().format('YYYY-MM-DD'));
-  const [selectedNames, setSelectedNames] = useState<string[]>([]);
-  const [selectedBenchmarks, setSelectedBenchmarks] = useState<string[]>([]);
+  // The range, the portfolios and the benchmarks live in the URL (`from`, `to`, `p`, `b`),
+  // so a reload or a shared link shows the same comparison. Portfolios are keyed by name,
+  // which may hold any character, hence one repeated `p` parameter per portfolio.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const defaults = useMemo(
+    () => ({
+      start: dayjs().subtract(1, 'year').format('YYYY-MM-DD'),
+      end: dayjs().format('YYYY-MM-DD'),
+    }),
+    []
+  );
+  const startDate = searchParams.get('from') ?? defaults.start;
+  const endDate = searchParams.get('to') ?? defaults.end;
+  const selectedNames = searchParams.getAll('p');
+  const selectedBenchmarks = searchParams.getAll('b').filter((key) => key in BENCHMARKS);
+
+  const updateParams = (change: (params: URLSearchParams) => void) =>
+    setSearchParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        change(next);
+        return next;
+      },
+      { replace: true }
+    );
+  const toggleParam = (key: 'p' | 'b', item: string, max: number) =>
+    updateParams((params) => {
+      const toggled = toggle(params.getAll(key), item, max);
+      params.delete(key);
+      toggled.forEach((value) => params.append(key, value));
+    });
 
   const { data: pockets, isLoading: pocketsLoading, error: pocketsError, refetch } = usePockets();
 
@@ -92,11 +120,17 @@ const PocketComparisonPage: React.FC = () => {
     const valueSeries: DatedSeries[] = [];
     const profitSeries: DatedSeries[] = [];
     const baseDates: string[] = [];
+    // Value and profit are absolute amounts in each portfolio's own currency: when the
+    // selection mixes currencies the legend says which is which (percent returns need none).
+    const currencies = new Set(selectedPockets.map((pocket) => pocket.base_currency.code));
+    const amountLabels: Record<string, string> = {};
 
     selectedPockets.forEach((pocket, i) => {
       const vectors = results[i]?.data;
       const key = pocketKey(pocket);
       labels[key] = pocket.name;
+      amountLabels[key] =
+        currencies.size > 1 ? `${pocket.name} (${pocket.base_currency.code})` : pocket.name;
       colors.push(colorByName.get(pocket.name) ?? CHART_COLORS[0]);
       pocketKeys.push(key);
       const dates = vectors?.date ?? [];
@@ -123,6 +157,8 @@ const PocketComparisonPage: React.FC = () => {
 
     return {
       labels,
+      amountLabels,
+      currency: currencies.size === 1 ? [...currencies][0] : undefined,
       pocketKeys,
       pocketColors: colors,
       benchmarkKeys,
@@ -173,8 +209,10 @@ const PocketComparisonPage: React.FC = () => {
           startDate={startDate}
           endDate={endDate}
           onDateChange={(start, end) => {
-            setStartDate(start);
-            setEndDate(end);
+            updateParams((params) => {
+              params.set('from', start);
+              params.set('to', end);
+            });
           }}
         />
       </Box>
@@ -193,9 +231,7 @@ const PocketComparisonPage: React.FC = () => {
                 control={
                   <Checkbox
                     checked={isSelected}
-                    onChange={() =>
-                      setSelectedNames((prev) => toggle(prev, pocket.name, MAX_POCKETS))
-                    }
+                    onChange={() => toggleParam('p', pocket.name, MAX_POCKETS)}
                     disabled={!isSelected && selectedNames.length >= MAX_POCKETS}
                     sx={{ color, '&.Mui-checked': { color } }}
                   />
@@ -220,9 +256,7 @@ const PocketComparisonPage: React.FC = () => {
                 control={
                   <Checkbox
                     checked={isSelected}
-                    onChange={() =>
-                      setSelectedBenchmarks((prev) => toggle(prev, key, MAX_BENCHMARKS))
-                    }
+                    onChange={() => toggleParam('b', key, MAX_BENCHMARKS)}
                     disabled={!isSelected && selectedBenchmarks.length >= MAX_BENCHMARKS}
                   />
                 }
@@ -251,6 +285,7 @@ const PocketComparisonPage: React.FC = () => {
               loading={isAnyLoading}
               error={vectorsErrorMessage}
               height={350}
+              percent
               yAxisFormatter={formatAxisPercent}
             />
           </Grid>
@@ -258,10 +293,15 @@ const PocketComparisonPage: React.FC = () => {
           <Grid size={{ xs: 12, md: 6 }}>
             <LineChartCard
               title="Wartość portfeli"
-              subtitle="Porównanie wartości bezwzględnych"
+              subtitle={
+                charts.currency
+                  ? 'Porównanie wartości bezwzględnych'
+                  : 'Porównanie wartości bezwzględnych, każdy portfel w swojej walucie'
+              }
               data={charts.valueData}
               dataKeys={charts.pocketKeys}
-              labels={charts.labels}
+              labels={charts.amountLabels}
+              currency={charts.currency}
               colors={charts.pocketColors}
               loading={isAnyLoading}
               error={vectorsErrorMessage}
@@ -271,10 +311,15 @@ const PocketComparisonPage: React.FC = () => {
           <Grid size={{ xs: 12, md: 6 }}>
             <LineChartCard
               title="Profit / Loss"
-              subtitle="Porównanie zysków"
+              subtitle={
+                charts.currency
+                  ? 'Porównanie zysków'
+                  : 'Porównanie zysków, każdy portfel w swojej walucie'
+              }
               data={charts.profitData}
               dataKeys={charts.pocketKeys}
-              labels={charts.labels}
+              labels={charts.amountLabels}
+              currency={charts.currency}
               colors={charts.pocketColors}
               loading={isAnyLoading}
               error={vectorsErrorMessage}

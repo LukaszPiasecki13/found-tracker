@@ -10,20 +10,20 @@ describe('PortfolioOverview', () => {
     render(<PortfolioOverview {...props} returnPct={11.11} />);
     expect(text()).toContain('1000 zł');
     expect(text()).toContain('+100 zł');
-    expect(text()).toContain('+11.11%');
+    expect(text()).toContain('+11,11%');
     expect(screen.getByText('(przybliżenie TWR)')).toBeInTheDocument();
   });
 
   it('shows a dash instead of a made-up 0% when there is no return', () => {
     render(<PortfolioOverview {...props} returnPct={null} />);
-    expect(text()).not.toContain('0.00%');
+    expect(text()).not.toContain('0,00%');
     expect(text()).toContain('(—)');
   });
 
   it('colors and signs a loss', () => {
     render(<PortfolioOverview {...props} totalProfit={-250} returnPct={-5} />);
     expect(text()).toContain('-250 zł');
-    expect(text()).toContain('-5.00%');
+    expect(text()).toContain('-5,00%');
   });
 
   it('hides the numbers while loading', () => {

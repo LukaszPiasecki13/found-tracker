@@ -128,7 +128,10 @@ const ImportDialog: React.FC<ImportDialogProps> = ({ open, onClose, pocketId }) 
     preview?.rows.some((row) => row.row_status === 'error' || row.row_status === 'unrecognized') ??
     false;
   const alreadyImported = preview !== null && preview.existing_batch_id !== null;
-  const canCommit = preview !== null && !hasBlockingRows && !alreadyImported;
+  // The ledger refuses the file as a whole (e.g. a sell beyond the holdings): the confirm
+  // would fail with the same message the reconciliation card already shows.
+  const hasLedgerError = Boolean(preview?.reconciliation?.ledger_error);
+  const canCommit = preview !== null && !hasBlockingRows && !alreadyImported && !hasLedgerError;
 
   return (
     <>

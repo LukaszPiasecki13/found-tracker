@@ -145,6 +145,7 @@ const AccountChartsPage: React.FC = () => {
             colors={['#00838f']}
             loading={isLoading}
             error={errorMessage}
+            percent
             yAxisFormatter={formatAxisPercent}
             showReferenceLine
           />
@@ -160,6 +161,7 @@ const AccountChartsPage: React.FC = () => {
             colors={['#6a1b9a']}
             loading={isLoading}
             error={errorMessage}
+            percent
             yAxisFormatter={formatAxisPercent}
             showReferenceLine
           />
@@ -175,6 +177,7 @@ const AccountChartsPage: React.FC = () => {
             colors={['#c62828']}
             loading={isLoading}
             error={errorMessage}
+            percent
             yAxisFormatter={formatAxisPercent}
           />
         </Grid>
