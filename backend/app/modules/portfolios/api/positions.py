@@ -5,9 +5,11 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from app.core.rate_limit import limiter
 from app.modules.assets import entrypoints as assets_entrypoints
 from app.modules.assets.constants import REFRESH_RATE_LIMIT
-from app.modules.assets.dependencies import start_daily_refresh
 from app.modules.core_data.models.user import User
-from app.modules.portfolios.dependencies import get_position_service
+from app.modules.portfolios.dependencies import (
+    get_position_service,
+    start_daily_refresh,
+)
 from app.modules.portfolios.schemas.positions import (
     PositionListQuery,
     PositionResponse,

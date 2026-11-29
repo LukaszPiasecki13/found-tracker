@@ -42,6 +42,11 @@ class PortfolioRepository(SQLRepository):
             stmt = stmt.where(Portfolio.name == name)
         return list(self.session.execute(stmt).unique().scalars())
 
+    def list_all(self) -> list[Portfolio]:
+        """Every owner's portfolios, oldest first (the background rebuild of the
+        daily rows walks them all)."""
+        return list(self.session.scalars(select(Portfolio).order_by(Portfolio.id)))
+
     def find_owned(self, portfolio_id: int, owner_id: int) -> Portfolio | None:
         """The owner's portfolio with this id; `None` also for another owner's."""
         stmt = _owned_with_holdings().where(

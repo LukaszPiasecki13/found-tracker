@@ -3,7 +3,10 @@
 from fastapi import APIRouter, Depends
 
 from app.modules.core_data.models.user import User
-from app.modules.portfolios.dependencies import get_operation_service
+from app.modules.portfolios.dependencies import (
+    get_operation_service,
+    schedule_snapshot_refresh,
+)
 from app.modules.portfolios.schemas.operations import (
     OperationCreateRequest,
     OperationListQuery,
@@ -29,7 +32,12 @@ def list_operations(
     return service.list_operations(user.id, query.portfolio_name)
 
 
-@router.post("", response_model=OperationResponse, status_code=201)
+@router.post(
+    "",
+    response_model=OperationResponse,
+    status_code=201,
+    dependencies=[Depends(schedule_snapshot_refresh)],
+)
 def create_operation(
     data: OperationCreateRequest,
     user: User = Depends(get_current_user),
@@ -38,8 +46,16 @@ def create_operation(
     return service.record(data, owner_id=user.id)
 
 
-@router.put("/{operation_id:int}", response_model=OperationResponse)
-@router.patch("/{operation_id:int}", response_model=OperationResponse)
+@router.put(
+    "/{operation_id:int}",
+    response_model=OperationResponse,
+    dependencies=[Depends(schedule_snapshot_refresh)],
+)
+@router.patch(
+    "/{operation_id:int}",
+    response_model=OperationResponse,
+    dependencies=[Depends(schedule_snapshot_refresh)],
+)
 def update_operation(
     operation_id: int,
     data: OperationUpdateRequest,
@@ -49,7 +65,11 @@ def update_operation(
     return service.update(operation_id, data, owner_id=user.id)
 
 
-@router.delete("/{operation_id:int}", status_code=204)
+@router.delete(
+    "/{operation_id:int}",
+    status_code=204,
+    dependencies=[Depends(schedule_snapshot_refresh)],
+)
 def delete_operation(
     operation_id: int,
     user: User = Depends(get_current_user),

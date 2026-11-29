@@ -3,7 +3,10 @@
 from fastapi import APIRouter, Depends, UploadFile
 
 from app.modules.core_data.models.user import User
-from app.modules.portfolios.dependencies import get_import_service
+from app.modules.portfolios.dependencies import (
+    get_import_service,
+    schedule_snapshot_refresh,
+)
 from app.modules.portfolios.schemas.imports import (
     ImportBatchResponse,
     ImportBatchSummaryResponse,
@@ -50,7 +53,12 @@ def preview_import(
     return service.preview(portfolio_id, user.id, filename, content)
 
 
-@router.post("", response_model=ImportBatchResponse, status_code=201)
+@router.post(
+    "",
+    response_model=ImportBatchResponse,
+    status_code=201,
+    dependencies=[Depends(schedule_snapshot_refresh)],
+)
 def import_file(
     portfolio_id: int,
     file: UploadFile,
@@ -72,7 +80,11 @@ def get_import(
     return service.get_detail(batch_id, portfolio_id, user.id)
 
 
-@router.post("/{batch_id:int}/revert", response_model=ImportBatchResponse)
+@router.post(
+    "/{batch_id:int}/revert",
+    response_model=ImportBatchResponse,
+    dependencies=[Depends(schedule_snapshot_refresh)],
+)
 def revert_import(
     portfolio_id: int,
     batch_id: int,

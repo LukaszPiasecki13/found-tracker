@@ -1,0 +1,107 @@
+"""The background jobs a request starts but never waits for (ADR-0017,
+ADR-0024): the triggers in `dependencies.py` and the entrypoints they queue."""
+
+from collections.abc import Generator
+from contextlib import contextmanager
+from datetime import date
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+from fastapi import BackgroundTasks
+
+from app.modules.portfolios import dependencies, entrypoints
+
+TODAY = date(2026, 11, 28)
+
+
+@pytest.fixture(autouse=True)
+def utc_today(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(dependencies, "utc_today", lambda: TODAY)
+
+
+@contextmanager
+def _scope() -> Generator[MagicMock]:
+    yield MagicMock()
+
+
+def test_the_first_request_of_the_day_queues_the_refresh() -> None:
+    tasks, service = BackgroundTasks(), MagicMock()
+    service.claim.return_value = True
+
+    dependencies.start_daily_refresh(tasks, service)
+
+    service.claim.assert_called_once_with(TODAY)
+    assert [task.func for task in tasks.tasks] == [entrypoints.daily_refresh]
+
+
+def test_a_claimed_day_queues_nothing() -> None:
+    tasks, service = BackgroundTasks(), MagicMock()
+    service.claim.return_value = False
+
+    dependencies.start_daily_refresh(tasks, service)
+
+    assert tasks.tasks == []
+
+
+def test_a_write_queues_the_rebuild_of_the_callers_rows() -> None:
+    tasks = BackgroundTasks()
+
+    dependencies.schedule_snapshot_refresh(tasks, SimpleNamespace(id=7))  # type: ignore[arg-type]
+
+    [task] = tasks.tasks
+    assert task.func is entrypoints.refresh_snapshots
+    assert task.args == (7,)
+
+
+def test_refresh_snapshots_rebuilds_through_the_snapshot_service(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = MagicMock()
+    service.refresh_stale.return_value = 2
+    monkeypatch.setattr(entrypoints, "build_snapshot_service", lambda _: service)
+
+    assert entrypoints.refresh_snapshots(7, _scope) == 2
+
+    service.refresh_stale.assert_called_once_with(7)
+
+
+def test_a_second_rebuild_for_the_same_owner_is_skipped_while_one_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    nested: list[int | None] = []
+    service = MagicMock()
+
+    def refresh_stale(owner_id: int | None) -> int:
+        # A request scheduling the same owner while this run is still going.
+        nested.append(entrypoints.refresh_snapshots(owner_id, _scope))
+        return 1
+
+    service.refresh_stale.side_effect = refresh_stale
+    monkeypatch.setattr(entrypoints, "build_snapshot_service", lambda _: service)
+
+    assert entrypoints.refresh_snapshots(7, _scope) == 1
+
+    assert nested == [None]
+    # Released afterwards: the next run goes ahead.
+    assert entrypoints.refresh_snapshots(7, _scope) == 1
+
+
+def test_the_daily_refresh_ends_with_every_portfolios_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(
+        entrypoints.assets_entrypoints,
+        "daily_refresh",
+        lambda scope: calls.append("market data"),
+    )
+    monkeypatch.setattr(
+        entrypoints,
+        "refresh_snapshots",
+        lambda owner_id, scope: calls.append(f"rows of {owner_id}"),
+    )
+
+    entrypoints.daily_refresh(_scope)
+
+    assert calls == ["market data", "rows of None"]

@@ -1,6 +1,6 @@
-"""`SnapshotService` - lazily built daily rows and the time-weighted return
-(ADR-0004, ADR-0016) with mocked repositories, a fake price series and an
-in-memory `portfolios_daily`."""
+"""`SnapshotService` - daily rows rebuilt in the background and the
+time-weighted return read from them (ADR-0004, ADR-0016, ADR-0024) with mocked
+repositories, a fake price series and an in-memory `portfolios_daily`."""
 
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
@@ -16,7 +16,11 @@ from app.core.market_data import MarketDataUnavailableError
 from app.infrastructure.sql.repository import SQLRepository
 from app.modules.portfolios.domain import DailySnapshotBuilder, PortfolioLedger
 from app.modules.portfolios.models import PortfolioDaily
-from app.modules.portfolios.services.snapshots import SnapshotService
+from app.modules.portfolios.services.snapshots import (
+    TWR_PENDING,
+    SnapshotService,
+    TwrResult,
+)
 
 D = Decimal
 TODAY = date(2026, 1, 9)
@@ -136,6 +140,10 @@ def prices() -> MagicMock:
     prices.series.side_effect = _series(_closes)
     # Every asset has closes unless a test says otherwise.
     prices.latest_quotes.side_effect = lambda assets: {a.id: object() for a in assets}
+    # ... and a stored close on every day it is asked about.
+    prices.find_close.side_effect = lambda asset_id, day: SimpleNamespace(
+        price_date=day
+    )
     return prices
 
 
@@ -185,6 +193,14 @@ def service(
     )
 
 
+def _read(
+    service: SnapshotService, portfolio: Any, value: Decimal | None
+) -> TwrResult | None:
+    """The background rebuild, then the read a request makes."""
+    service.refresh(portfolio)
+    return service.twr(portfolio, value)
+
+
 def test_a_cold_read_builds_every_day_up_to_yesterday(
     service: SnapshotService,
     portfolio: Any,
@@ -193,7 +209,7 @@ def test_a_cold_read_builds_every_day_up_to_yesterday(
     session: MagicMock,
 ) -> None:
     # Today the portfolio is worth 1210: +10% on top of the stored +10%.
-    result = service.twr(portfolio, D("1210"))
+    result = _read(service, portfolio, D("1210"))
 
     assert result is not None
     assert result.pct == D("21")
@@ -216,12 +232,12 @@ def test_a_current_portfolio_is_not_rebuilt_nor_refetched(
     stored: list[PortfolioDaily],
     session: MagicMock,
 ) -> None:
-    service.twr(portfolio, D("1210"))
+    _read(service, portfolio, D("1210"))
     market_data.reset_mock()
     session.reset_mock()
     rows_before = list(stored)
 
-    result = service.twr(portfolio, D("1100"))
+    result = _read(service, portfolio, D("1100"))
 
     assert result is not None
     assert result.pct == D("10")
@@ -237,12 +253,12 @@ def test_a_new_day_adds_only_that_day(
     stored: list[PortfolioDaily],
     today: list[date],
 ) -> None:
-    service.twr(portfolio, D("1100"))
+    _read(service, portfolio, D("1100"))
     first_rows = list(stored)
     market_data.reset_mock()
     today[0] = date(2026, 1, 10)
 
-    result = service.twr(portfolio, D("1100"))
+    result = _read(service, portfolio, D("1100"))
 
     assert result is not None
     assert [row.day for row in stored] == [date(2026, 1, d) for d in (5, 6, 7, 8, 9)]
@@ -258,13 +274,13 @@ def test_dirty_from_rebuilds_from_that_day_on_and_clears_the_mark(
     stored: list[PortfolioDaily],
     history: list[SimpleNamespace],
 ) -> None:
-    service.twr(portfolio, D("1100"))
+    _read(service, portfolio, D("1100"))
     untouched = list(stored[:2])
     # A deposit of 500 on the 7th is recorded: the 7th on is stale.
     history.append(_deposit(date(2026, 1, 7), "500", operation_id=3))
     portfolio.dirty_from = date(2026, 1, 7)
 
-    result = service.twr(portfolio, D("1600"))
+    result = _read(service, portfolio, D("1600"))
 
     assert result is not None
     assert portfolio.dirty_from is None
@@ -283,11 +299,11 @@ def test_a_back_dated_change_before_the_first_row_rebuilds_everything(
     stored: list[PortfolioDaily],
     history: list[SimpleNamespace],
 ) -> None:
-    service.twr(portfolio, D("1100"))
+    _read(service, portfolio, D("1100"))
     history.insert(0, _deposit(date(2026, 1, 3), "100", operation_id=9))
     portfolio.dirty_from = date(2026, 1, 3)
 
-    service.twr(portfolio, D("1100"))
+    _read(service, portfolio, D("1100"))
 
     assert stored[0].day == date(2026, 1, 3)
     assert stored[0].value == D("100")
@@ -316,7 +332,7 @@ def test_an_asset_in_another_currency_is_converted_at_its_last_trade_rate(
         ),
     ]
 
-    result = service.twr(portfolio, D("4400"))
+    result = _read(service, portfolio, D("4400"))
 
     assert result is not None
     # 10 shares at 100 -> 110 USD from the 7th, valued at the 4 PLN of the trade.
@@ -353,7 +369,7 @@ def test_a_gap_in_the_closes_of_a_held_asset_gives_no_return_and_stores_nothing(
 
     prices.series.side_effect = series
 
-    assert service.twr(portfolio, D("1100")) is None
+    assert _read(service, portfolio, D("1100")) is None
 
     assert stored == []
     session.rollback.assert_called_once()
@@ -385,7 +401,7 @@ def test_an_asset_without_any_close_is_valued_at_its_last_trade_price(
     prices.series.side_effect = lambda *_, **__: SimpleNamespace(items=[])
     prices.latest_quotes.side_effect = lambda assets: {}
 
-    result = service.twr(portfolio, D("1200"))
+    result = _read(service, portfolio, D("1200"))
 
     assert result is not None
     # 1000 held at the 100 paid, then 1200 in cash after the sale at 120.
@@ -412,7 +428,7 @@ def test_an_asset_without_any_close_that_is_still_held_is_valued_at_its_last_tra
 
     # The live valuation (here 0, the stored price of an unknown asset) is not
     # what today is built from.
-    result = service.twr(portfolio, D("0"))
+    result = _read(service, portfolio, D("0"))
 
     assert result is not None
     assert result.pct == 0
@@ -443,13 +459,13 @@ def test_both_approximations_name_themselves(
     prices.series.side_effect = lambda *_, **__: SimpleNamespace(items=[])
     prices.latest_quotes.side_effect = lambda assets: {}
 
-    result = service.twr(portfolio, D("4000"))
+    result = _read(service, portfolio, D("4000"))
 
     assert result is not None
     assert result.method == "daily_pp_v1+last_trade+trade_fx"
 
 
-def test_a_provider_failure_gives_no_return_and_stores_nothing(
+def test_a_provider_failure_stores_nothing_and_the_read_keeps_the_stored_closes(
     service: SnapshotService,
     portfolio: Any,
     market_data: MagicMock,
@@ -457,9 +473,13 @@ def test_a_provider_failure_gives_no_return_and_stores_nothing(
 ) -> None:
     market_data.backfill_closes.side_effect = MarketDataUnavailableError("down")
 
-    assert service.twr(portfolio, D("1100")) is None
+    assert service.refresh(portfolio) is False
 
     assert stored == []
+    # The read never needed the provider: it builds from the stored closes.
+    result = service.twr(portfolio, D("1210"))
+    assert result is not None
+    assert result.pct == D("21")
 
 
 def test_a_portfolio_marked_dirty_meanwhile_is_left_for_the_next_read(
@@ -471,7 +491,7 @@ def test_a_portfolio_marked_dirty_meanwhile_is_left_for_the_next_read(
     # Under the row lock the portfolio turns out to have been written in between.
     portfolio_repo.get_owned.return_value = _portfolio(dirty_from=date(2026, 1, 6))
 
-    assert service.twr(portfolio, D("1100")) is None
+    assert service.refresh(portfolio) is False
 
     assert stored == []
 
@@ -485,7 +505,7 @@ def test_a_portfolio_whose_first_day_is_today_has_nothing_stored_yet(
 ) -> None:
     history[:] = [_deposit(TODAY, "500")]
 
-    result = service.twr(portfolio, D("500"))
+    result = _read(service, portfolio, D("500"))
 
     assert result is not None
     assert result.pct == 0
@@ -498,11 +518,11 @@ def test_a_flow_of_today_is_not_a_gain(
     portfolio: Any,
     history: list[SimpleNamespace],
 ) -> None:
-    service.twr(portfolio, D("1100"))
+    _read(service, portfolio, D("1100"))
     history.append(_deposit(TODAY, "100", operation_id=3))
 
     # 1100 yesterday, +100 deposited today, 1200 now: no gain today.
-    result = service.twr(portfolio, D("1200"))
+    result = _read(service, portfolio, D("1200"))
 
     assert result is not None
     assert result.pct == D("10")
@@ -514,12 +534,12 @@ def test_a_mark_on_a_portfolio_whose_first_day_is_now_today_drops_the_stale_rows
     history: list[SimpleNamespace],
     stored: list[PortfolioDaily],
 ) -> None:
-    service.twr(portfolio, D("1100"))
+    _read(service, portfolio, D("1100"))
     # The old operations are deleted and a new deposit lands today.
     history[:] = [_deposit(TODAY, "500")]
     portfolio.dirty_from = date(2026, 1, 5)
 
-    result = service.twr(portfolio, D("500"))
+    result = _read(service, portfolio, D("500"))
 
     assert result is not None
     assert result.pct == 0
@@ -530,11 +550,11 @@ def test_a_mark_on_a_portfolio_whose_first_day_is_now_today_drops_the_stale_rows
 def test_a_deposit_dated_in_the_future_is_not_a_gain(
     service: SnapshotService, portfolio: Any, history: list[SimpleNamespace]
 ) -> None:
-    service.twr(portfolio, D("1100"))
+    _read(service, portfolio, D("1100"))
     # Booked ahead: the ledger and the valuation already hold it.
     history.append(_deposit(TODAY + timedelta(days=1), "500", operation_id=3))
 
-    result = service.twr(portfolio, D("1600"))
+    result = _read(service, portfolio, D("1600"))
 
     assert result is not None
     assert result.pct == D("10")
@@ -543,12 +563,12 @@ def test_a_deposit_dated_in_the_future_is_not_a_gain(
 def test_a_mark_cleared_by_a_concurrent_rebuild_is_current_not_unknown(
     service: SnapshotService, portfolio: Any, portfolio_repo: MagicMock
 ) -> None:
-    service.twr(portfolio, D("1100"))
+    _read(service, portfolio, D("1100"))
     portfolio.dirty_from = date(2026, 1, 6)
     # Under the lock the other request has already rebuilt and cleared it.
     portfolio_repo.get_owned.return_value = _portfolio(dirty_from=None)
 
-    result = service.twr(portfolio, D("1100"))
+    result = _read(service, portfolio, D("1100"))
 
     assert result is not None
     assert result.pct == D("10")
@@ -570,3 +590,97 @@ def test_a_database_error_rolls_the_session_back_and_gives_no_return(
     assert service.twr(portfolio, D("1100")) is None
 
     session.rollback.assert_called_once()
+
+
+def test_a_stale_read_builds_in_memory_and_never_calls_the_provider(
+    service: SnapshotService,
+    portfolio: Any,
+    market_data: MagicMock,
+    stored: list[PortfolioDaily],
+    session: MagicMock,
+) -> None:
+    result = service.twr(portfolio, D("1210"))
+
+    # The same return the background rebuild gives, with nothing stored.
+    assert result == TwrResult(D("21"))
+    assert stored == []
+    assert market_data.method_calls == []
+    session.commit.assert_not_called()
+
+
+def test_a_read_completes_only_the_days_after_the_stored_rows(
+    service: SnapshotService,
+    portfolio: Any,
+    market_data: MagicMock,
+    stored: list[PortfolioDaily],
+    today: list[date],
+) -> None:
+    service.refresh(portfolio)
+    rows = list(stored)
+    market_data.reset_mock()
+    today[0] = date(2026, 1, 12)
+
+    result = service.twr(portfolio, D("1100"))
+
+    assert result is not None
+    assert result.pct == D("10")
+    assert stored == rows
+    assert market_data.method_calls == []
+
+
+@pytest.mark.parametrize(
+    "stored_close",
+    [None, SimpleNamespace(price_date=date(2026, 1, 5) - timedelta(days=11))],
+    ids=["no-close", "close-too-old"],
+)
+def test_a_held_asset_without_its_history_stored_is_pending(
+    service: SnapshotService,
+    portfolio: Any,
+    prices: MagicMock,
+    market_data: MagicMock,
+    stored: list[PortfolioDaily],
+    stored_close: SimpleNamespace | None,
+) -> None:
+    # Quoted today, but no close stored near its first trade (5 January).
+    prices.find_close.side_effect = lambda asset_id, day: stored_close
+
+    assert service.twr(portfolio, D("1100")) == TWR_PENDING
+
+    prices.find_close.assert_called_once_with(ASSET.id, date(2026, 1, 5))
+    assert stored == []
+    assert market_data.method_calls == []
+
+
+def test_an_asset_without_any_close_is_not_pending(
+    service: SnapshotService,
+    portfolio: Any,
+    prices: MagicMock,
+    history: list[SimpleNamespace],
+) -> None:
+    # The provider knows no price at all: the rebuild would not find one either.
+    prices.series.side_effect = lambda *_, **__: SimpleNamespace(items=[])
+    prices.latest_quotes.side_effect = lambda assets: {}
+
+    result = service.twr(portfolio, D("1000"))
+
+    assert result is not None
+    assert not result.pending
+    assert result.method == "daily_pp_v1+last_trade"
+    prices.find_close.assert_not_called()
+
+
+def test_refresh_stale_rebuilds_the_owners_portfolios_or_every_one(
+    service: SnapshotService,
+    portfolio: Any,
+    portfolio_repo: MagicMock,
+    stored: list[PortfolioDaily],
+) -> None:
+    portfolio_repo.list_by_owner.return_value = [portfolio]
+    portfolio_repo.list_all.return_value = [portfolio]
+
+    assert service.refresh_stale(7) == 1
+    portfolio_repo.list_by_owner.assert_called_once_with(7)
+    assert stored[-1].day == date(2026, 1, 8)
+
+    assert service.refresh_stale() == 1
+    portfolio_repo.list_all.assert_called_once_with()

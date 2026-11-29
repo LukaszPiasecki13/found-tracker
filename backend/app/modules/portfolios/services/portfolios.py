@@ -39,7 +39,8 @@ def _summary_fields(
         "total_value": valuation.total_value,
         "total_profit_loss": valuation.total_profit_loss,
         "total_return_pct": twr.pct if twr is not None else None,
-        "return_method": twr.method if twr is not None else None,
+        "return_method": twr.method if twr is not None and not twr.pending else None,
+        "return_pending": twr is not None and twr.pending,
         "total_fees": valuation.total_fees,
         "rate_missing": valuation.rate_missing,
     }

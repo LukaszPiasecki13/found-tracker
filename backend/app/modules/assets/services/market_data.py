@@ -9,17 +9,27 @@ run, once per day and source, so repeating one is harmless; the cached
 `current_price` / `exchange_rate` follow in the same transaction (ADR-0015). A
 quote is taken mid-session as often as at the close, so it is stored as
 synthetic; `manual` observations of the same day still outrank it.
+
+Exchange rates come from an ordered list of sources (ADR-0024: NBP first, the
+market-data provider after it): each pair goes to the first source that quotes
+it, and a source that fails hands the pair to the next one. Every stored rate
+carries the source it came from.
 """
 
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.core.market_data import MarketDataProvider, MarketDataUnavailableError, Quote
+from app.core.market_data import (
+    FxRateProvider,
+    MarketDataProvider,
+    MarketDataUnavailableError,
+    Quote,
+)
 from app.core.utils import utc_today
 from app.modules.assets.constants import (
     DEFAULT_CURRENCY_CODE,
@@ -56,6 +66,10 @@ class DataStatus:
 
 _BASE_CURRENCY_RATE = Decimal("1")
 
+# A rate source as the service sees it: the name its observations are stored
+# under, and the adapter.
+type FxSource = tuple[str, FxRateProvider]
+
 
 class MarketDataService:
     """Reads market data through the injected provider and writes refreshed
@@ -69,6 +83,7 @@ class MarketDataService:
         prices: PriceService,
         fx_rates: FxRateService,
         today: Callable[[], date] = utc_today,
+        fx_sources: Sequence[FxSource] | None = None,
     ) -> None:
         self._asset_repo = asset_repo
         self._currency_repo = currency_repo
@@ -76,6 +91,10 @@ class MarketDataService:
         self._prices = prices
         self._fx_rates = fx_rates
         self._today = today
+        # Default: the market-data provider is the only rate source.
+        self._fx_sources: tuple[FxSource, ...] = (
+            tuple(fx_sources) if fx_sources else ((SOURCE_YAHOO, provider),)
+        )
 
     @staticmethod
     def _with_defaults(quote: Quote) -> Quote:
@@ -125,32 +144,88 @@ class MarketDataService:
 
     def fx_history(
         self, from_code: str, to_code: str, start: date, end: date
-    ) -> dict[date, Decimal]:
-        """Daily rates of `to_code` per `from_code` for `start <= day < end`.
-        Raises MarketDataUnavailableError."""
-        return self._provider.fetch_fx_close_history(from_code, to_code, start, end)
+    ) -> tuple[str, dict[date, Decimal]] | None:
+        """The daily rates of `to_code` per `from_code` for `start <= day < end`
+        from the first source that has any, with that source's name; `None` when
+        none has. Raises MarketDataUnavailableError when every source failed."""
+        failure: MarketDataUnavailableError | None = None
+        for source, fx_provider in self._fx_sources:
+            try:
+                rates = fx_provider.fetch_fx_close_history(
+                    from_code, to_code, start, end
+                )
+            except MarketDataUnavailableError as exc:
+                logger.info(
+                    "%s FX history failed for %s/%s", source, from_code, to_code
+                )
+                failure = exc
+                continue
+            if rates:
+                return source, rates
+        if failure is not None:
+            raise failure
+        return None
 
     def current_fx_rate(self, from_code: str, to_code: str) -> Decimal | None:
-        """The provider's current rate of `to_code` per `from_code`, `None` when it
-        has none. Raises MarketDataUnavailableError."""
-        return self._provider.fetch_fx_rate(from_code, to_code)
+        """The current rate of `to_code` per `from_code` from the first source that
+        quotes it, `None` when none does. Raises MarketDataUnavailableError when
+        every source failed."""
+        failure: MarketDataUnavailableError | None = None
+        for source, fx_provider in self._fx_sources:
+            try:
+                rate = fx_provider.fetch_fx_rate(from_code, to_code)
+            except MarketDataUnavailableError as exc:
+                logger.info("%s FX rate failed for %s/%s", source, from_code, to_code)
+                failure = exc
+                continue
+            if rate is not None:
+                return rate
+        if failure is not None:
+            raise failure
+        return None
+
+    def backfill_fx_history(
+        self, from_code: str, to_code: str, start: date, end: date
+    ) -> int:
+        """Store the daily rates of the pair for `start <= day < end` from the first
+        source that has them (idempotent per day and source); returns how many were
+        stored. Fetched before the transaction opens, so call it outside one - it
+        commits. Raises CurrencyNotFoundError (via the rate service, for an unknown
+        code), MarketDataUnavailableError when every source failed."""
+        found = self.fx_history(from_code, to_code, start, end)
+        if found is None:
+            return 0
+        source, rates = found
+        with self._currency_repo.transaction():
+            source_currency = self._currency_repo.find_by_code(from_code)
+            target_currency = self._currency_repo.find_by_code(to_code)
+            if source_currency is None or target_currency is None:
+                return 0
+            stored = self._fx_rates.record_rates(
+                source_currency, target_currency, rates, source=source
+            )
+            self._currency_repo.flush()
+        return stored
 
     def refresh_asset_prices(self, assets: Iterable[Asset]) -> int:
         """Store today's provider price of each asset in the history (which also
         refreshes `current_price`); returns how many were stored.
 
         Best-effort per asset: no price or a provider failure skips that asset;
-        archived assets are not refreshed. Prices are fetched before the
-        transaction opens.
+        archived assets are not refreshed. Prices are fetched in one batch before
+        the transaction opens.
         """
-        found: list[tuple[Asset, Decimal]] = []
-        seen: set[int] = set()
+        selected: dict[int, Asset] = {}
         for asset in assets:
-            if asset.id in seen or asset.archived_at is not None:
-                continue
-            seen.add(asset.id)
-            price = self._fetch_price(asset.ticker)
-            if price is not None and storable(price) is not None:
+            if asset.archived_at is None:
+                selected.setdefault(asset.id, asset)
+        fetched = self._fetch_prices([asset.ticker for asset in selected.values()])
+        found: list[tuple[Asset, Decimal]] = []
+        for asset in selected.values():
+            price = fetched.get(asset.ticker)
+            if price is None:
+                logger.warning("No price available for %s", asset.ticker)
+            elif storable(price) is not None:
                 found.append((asset, price))
 
         today = self._today()
@@ -176,21 +251,23 @@ class MarketDataService:
     def backfill_closes(self, assets: Iterable[Asset], start: date, end: date) -> int:
         """Store the provider's daily closes of each asset for `start <= day < end`
         in the history (idempotent: the same day and source overwrites); returns
-        how many were stored. Closes are fetched before the transaction opens, so
-        call it outside one - it commits. Raises MarketDataUnavailableError (nothing
-        is stored then)."""
-        fetched: list[tuple[Asset, dict[date, Decimal]]] = []
-        seen: set[int] = set()
+        how many were stored. Closes are fetched - concurrently, in one provider
+        call - before the transaction opens, so call it outside one - it commits.
+        Raises MarketDataUnavailableError (nothing is stored then)."""
+        selected: dict[int, Asset] = {}
         for asset in assets:
-            if asset.id in seen:
-                continue
-            seen.add(asset.id)
-            closes = self._provider.fetch_close_history(asset.ticker, start, end)
-            if closes:
-                fetched.append((asset, closes))
+            selected.setdefault(asset.id, asset)
+        if not selected:
+            return 0
+        histories = self._provider.fetch_close_histories(
+            [asset.ticker for asset in selected.values()], start, end
+        )
         stored = 0
         with self._asset_repo.transaction():
-            for asset, closes in fetched:
+            for asset in selected.values():
+                closes = histories.get(asset.ticker)
+                if not closes:
+                    continue
                 stored += self._prices.record_closes(
                     asset, closes, source=SOURCE_YAHOO, is_synthetic=False
                 )
@@ -206,24 +283,27 @@ class MarketDataService:
         set its cached `exchange_rate` (units of `base_code` per one unit; the base
         itself gets 1); returns how many currencies were updated.
 
-        Best-effort per currency: no rate or a provider failure skips it.
+        Best-effort per currency: no rate or a provider failure skips it. Each
+        rate source is asked once for every currency it is still missing.
         """
         base_code = base_code.strip().upper()
         currencies = self._currency_repo.list_all()
         base = next((c for c in currencies if c.code == base_code), None)
-        rates: list[tuple[Currency, Decimal]] = []
+        fetched = self._fetch_rates(
+            [c.code for c in currencies if c.code != base_code], base_code
+        )
+        rates: list[tuple[Currency, Decimal, str]] = []
         for currency in currencies:
             if currency.code == base_code:
-                rates.append((currency, _BASE_CURRENCY_RATE))
-                continue
-            rate = self._fetch_rate(currency.code, base_code)
-            if rate is not None:
-                rates.append((currency, rate))
+                rates.append((currency, _BASE_CURRENCY_RATE, SOURCE_YAHOO))
+            elif currency.code in fetched:
+                source, rate = fetched[currency.code]
+                rates.append((currency, rate, source))
 
         today = self._today()
         updated = 0
         with self._currency_repo.transaction():
-            for currency, rate in rates:
+            for currency, rate, source in rates:
                 if currency is base:
                     currency.exchange_rate = rate
                     updated += 1
@@ -236,7 +316,7 @@ class MarketDataService:
                                 base,
                                 rate,
                                 rate_date=today,
-                                source=SOURCE_YAHOO,
+                                source=source,
                                 is_synthetic=True,
                             )
                     except SQLAlchemyError:
@@ -281,25 +361,38 @@ class MarketDataService:
             fx_last_success_at=self._fx_rates.last_provider_fetch(), assets=rows
         )
 
-    def _fetch_price(self, ticker: str) -> Decimal | None:
+    def _fetch_prices(self, tickers: list[str]) -> dict[str, Decimal]:
+        if not tickers:
+            return {}
         try:
-            quote = self._provider.fetch_quote(ticker)
-        except MarketDataUnavailableError:
-            logger.warning("Price refresh failed for %s", ticker, exc_info=True)
-            return None
-        price = quote.price if quote is not None else None
-        if price is None:
-            logger.warning("No price available for %s", ticker)
-        return price
-
-    def _fetch_rate(self, code: str, base_code: str) -> Decimal | None:
-        try:
-            rate = self._provider.fetch_fx_rate(code, base_code)
+            return self._provider.fetch_prices(tickers)
         except MarketDataUnavailableError:
             logger.warning(
-                "Rate refresh failed for %s/%s", code, base_code, exc_info=True
+                "Price refresh failed for %s", ", ".join(tickers), exc_info=True
             )
-            return None
-        if rate is None:
-            logger.warning("No rate available for %s/%s", code, base_code)
-        return rate
+            return {}
+
+    def _fetch_rates(
+        self, codes: list[str], base_code: str
+    ) -> dict[str, tuple[str, Decimal]]:
+        """`code -> (source, rate)`: each source in turn for the codes the earlier
+        ones did not quote; a failing source is logged and skipped."""
+        found: dict[str, tuple[str, Decimal]] = {}
+        for source, fx_provider in self._fx_sources:
+            missing = [code for code in codes if code not in found]
+            if not missing:
+                break
+            try:
+                rates = fx_provider.fetch_fx_rates(missing, base_code)
+            except MarketDataUnavailableError:
+                logger.warning(
+                    "%s rate refresh failed for %s", source, base_code, exc_info=True
+                )
+                continue
+            for code in missing:
+                if code in rates:
+                    found[code] = (source, rates[code])
+        for code in codes:
+            if code not in found:
+                logger.warning("No rate available for %s/%s", code, base_code)
+        return found

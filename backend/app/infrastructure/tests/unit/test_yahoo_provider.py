@@ -327,3 +327,167 @@ def test_several_later_splits_multiply(provider: YahooFinanceProvider) -> None:
         date(2021, 7, 19): Decimal("400.0"),
         date(2021, 7, 20): Decimal("100.0"),
     }
+
+
+# --- batch prices (ADR-0024) ---
+
+
+def _download_frame(closes: dict[str, list[float]]) -> pd.DataFrame:
+    """A `yf.download(group_by="ticker")` frame: (ticker, field) columns."""
+    index = pd.DatetimeIndex(["2026-11-25", "2026-11-26", "2026-11-27"])
+    columns = {
+        (ticker, "Close"): values + [float("nan")] * (3 - len(values))
+        for ticker, values in closes.items()
+    }
+    return pd.DataFrame(columns, index=index)
+
+
+class FakeDownload:
+    """Stands in for `yfinance.download`."""
+
+    def __init__(self, frame: pd.DataFrame | None = None) -> None:
+        self.frame = frame
+        self.error: Exception | None = None
+        self.calls: list[list[str]] = []
+
+    def __call__(self, tickers: list[str], **kwargs: Any) -> pd.DataFrame | None:
+        self.calls.append(list(tickers))
+        if self.error is not None:
+            raise self.error
+        return self.frame
+
+
+@pytest.fixture
+def download(monkeypatch: pytest.MonkeyPatch) -> FakeDownload:
+    fake = FakeDownload()
+    monkeypatch.setattr(yahoo.yf, "download", fake)
+    return fake
+
+
+def test_fetch_prices_is_one_download_taking_each_tickers_last_close(
+    provider: YahooFinanceProvider, download: FakeDownload
+) -> None:
+    download.frame = _download_frame(
+        {"AAPL": [1.0, 2.0, 190.5], "CDR.WA": [250.0, 251.5], "GONE": []}
+    )
+
+    prices = provider.fetch_prices(["AAPL", "CDR.WA", "GONE", "AAPL", "NOPE"])
+
+    assert download.calls == [["AAPL", "CDR.WA", "GONE", "NOPE"]]
+    assert prices == {"AAPL": Decimal("190.5"), "CDR.WA": Decimal("251.5")}
+
+
+def test_fetch_prices_without_data_is_empty(
+    provider: YahooFinanceProvider, download: FakeDownload
+) -> None:
+    download.frame = None
+
+    assert provider.fetch_prices(["AAPL"]) == {}
+    assert provider.fetch_prices([]) == {}
+    assert download.calls == [["AAPL"]]
+
+
+def test_fetch_prices_wraps_library_errors(
+    provider: YahooFinanceProvider, download: FakeDownload
+) -> None:
+    download.error = RuntimeError("rate limited")
+
+    with pytest.raises(MarketDataUnavailableError):
+        provider.fetch_prices(["AAPL"])
+
+
+def test_fetch_fx_rates_downloads_the_pair_symbols(
+    provider: YahooFinanceProvider, download: FakeDownload
+) -> None:
+    download.frame = _download_frame({"EURPLN=X": [4.3, 4.4], "USDPLN=X": [4.0]})
+
+    rates = provider.fetch_fx_rates(["EUR", "USD", "PLN", "GBP"], "PLN")
+
+    assert download.calls == [["EURPLN=X", "USDPLN=X", "GBPPLN=X"]]
+    assert rates == {"EUR": Decimal("4.4"), "USD": Decimal("4.0")}
+
+
+# --- the cache (ADR-0024) ---
+
+
+def test_a_cached_provider_asks_yahoo_once_for_the_same_quote() -> None:
+    from app.infrastructure.market_data.cache import TtlCache
+
+    cached = YahooFinanceProvider(TtlCache())
+    FakeTicker.infos["AAPL"] = {"symbol": "AAPL", "currentPrice": 190}
+
+    first = cached.fetch_quote("AAPL")
+    second = cached.fetch_quote("AAPL")
+
+    assert first == second
+    assert FakeTicker.requested == ["AAPL"]
+
+
+def test_a_failure_is_not_cached() -> None:
+    from app.infrastructure.market_data.cache import TtlCache
+
+    cached = YahooFinanceProvider(TtlCache())
+    FakeTicker.error = RuntimeError("rate limited")
+    with pytest.raises(MarketDataUnavailableError):
+        cached.fetch_quote("AAPL")
+    FakeTicker.error = None
+    FakeTicker.infos["AAPL"] = {"symbol": "AAPL"}
+
+    assert cached.fetch_quote("AAPL") is not None
+
+
+def test_cached_prices_are_not_downloaded_again_and_unknown_ones_are_remembered(
+    download: FakeDownload,
+) -> None:
+    from app.infrastructure.market_data.cache import TtlCache
+
+    cached = YahooFinanceProvider(TtlCache())
+    download.frame = _download_frame({"AAPL": [190.5]})
+
+    cached.fetch_prices(["AAPL", "NOPE"])
+    prices = cached.fetch_prices(["AAPL", "NOPE", "MSFT"])
+
+    # Second call: only the ticker never asked about.
+    assert download.calls == [["AAPL", "NOPE"], ["MSFT"]]
+    assert prices == {"AAPL": Decimal("190.5")}
+
+
+def test_a_cached_history_hands_out_copies(
+    provider: YahooFinanceProvider,
+) -> None:
+    from app.infrastructure.market_data.cache import TtlCache
+
+    cached = YahooFinanceProvider(TtlCache())
+    FakeTicker.frame = pd.DataFrame(
+        {"Close": [101.1]}, index=pd.DatetimeIndex(["2026-01-05"])
+    )
+
+    first = cached.fetch_close_history("AAPL", date(2026, 1, 5), date(2026, 1, 6))
+    first.clear()
+    second = cached.fetch_close_history("AAPL", date(2026, 1, 5), date(2026, 1, 6))
+
+    assert second == {date(2026, 1, 5): Decimal("101.1")}
+    assert FakeTicker.requested == ["AAPL"]
+
+
+def test_fetch_close_histories_returns_each_ticker_and_raises_on_any_failure(
+    provider: YahooFinanceProvider,
+) -> None:
+    FakeTicker.frame = pd.DataFrame(
+        {"Close": [101.1]}, index=pd.DatetimeIndex(["2026-01-05"])
+    )
+
+    histories = provider.fetch_close_histories(
+        ["AAPL", "MSFT", "AAPL"], date(2026, 1, 5), date(2026, 1, 6)
+    )
+
+    assert histories == {
+        "AAPL": {date(2026, 1, 5): Decimal("101.1")},
+        "MSFT": {date(2026, 1, 5): Decimal("101.1")},
+    }
+    assert sorted(FakeTicker.requested) == ["AAPL", "MSFT"]
+    assert provider.fetch_close_histories([], date(2026, 1, 5), date(2026, 1, 6)) == {}
+
+    FakeTicker.error = RuntimeError("rate limited")
+    with pytest.raises(MarketDataUnavailableError):
+        provider.fetch_close_histories(["AAPL"], date(2026, 1, 5), date(2026, 1, 6))

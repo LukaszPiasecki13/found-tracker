@@ -2,12 +2,12 @@
 
 from fastapi import APIRouter, Depends
 
-from app.modules.assets.dependencies import start_daily_refresh
 from app.modules.core_data.models.user import User
 from app.modules.portfolios.dependencies import (
     get_account_metrics_service,
     get_currency_split_service,
     get_metrics_service,
+    start_daily_refresh,
 )
 from app.modules.portfolios.schemas.currency_split import (
     CurrencySplitQuery,

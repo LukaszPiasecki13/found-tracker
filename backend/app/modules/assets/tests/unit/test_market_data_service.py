@@ -58,9 +58,9 @@ def test_fx_history_is_the_providers_daily_rates_in_the_requested_window(
         date(2026, 10, 2): Decimal("3.7"),
     }
 
-    rates = service.fx_history("USD", "PLN", date(2026, 10, 2), date(2026, 10, 3))
+    found = service.fx_history("USD", "PLN", date(2026, 10, 2), date(2026, 10, 3))
 
-    assert rates == {date(2026, 10, 2): Decimal("3.7")}
+    assert found == ("yahoo", {date(2026, 10, 2): Decimal("3.7")})
     assert provider.calls == [("fx_history", "USD", "PLN")]
 
 
@@ -479,3 +479,153 @@ def test_a_database_failure_on_one_asset_does_not_lose_the_others(
     assert service.refresh_asset_prices([bad, good]) == 1
 
     session.commit.assert_called_once()
+
+
+# --- exchange-rate sources (ADR-0024) ---
+
+
+@pytest.fixture
+def nbp() -> FakeMarketDataProvider:
+    return FakeMarketDataProvider()
+
+
+@pytest.fixture
+def chained(
+    asset_repo: MagicMock,
+    currency_repo: MagicMock,
+    provider: FakeMarketDataProvider,
+    nbp: FakeMarketDataProvider,
+    prices: MagicMock,
+    fx_rates: MagicMock,
+) -> MarketDataService:
+    """NBP first, the market-data provider second."""
+    return MarketDataService(
+        asset_repo,
+        currency_repo,
+        provider,
+        prices,
+        fx_rates,
+        today=lambda: TODAY,
+        fx_sources=(("nbp", nbp), ("yahoo", provider)),
+    )
+
+
+def test_a_rate_comes_from_the_first_source_that_quotes_it(
+    chained: MarketDataService,
+    provider: FakeMarketDataProvider,
+    nbp: FakeMarketDataProvider,
+) -> None:
+    nbp.rates[("EUR", "PLN")] = Decimal("4.4")
+    provider.rates[("EUR", "PLN")] = Decimal("4.5")
+    provider.rates[("CHF", "PLN")] = Decimal("4.9")
+
+    assert chained.current_fx_rate("EUR", "PLN") == Decimal("4.4")
+    assert chained.current_fx_rate("CHF", "PLN") == Decimal("4.9")
+    assert chained.current_fx_rate("XYZ", "PLN") is None
+
+
+def test_a_failing_source_hands_the_rate_to_the_next_one(
+    chained: MarketDataService,
+    provider: FakeMarketDataProvider,
+    nbp: FakeMarketDataProvider,
+) -> None:
+    nbp.failing.add("EUR")
+    provider.rates[("EUR", "PLN")] = Decimal("4.5")
+
+    assert chained.current_fx_rate("EUR", "PLN") == Decimal("4.5")
+
+
+def test_every_source_failing_is_an_outage(
+    chained: MarketDataService,
+    provider: FakeMarketDataProvider,
+    nbp: FakeMarketDataProvider,
+) -> None:
+    nbp.failing.add("EUR")
+    provider.failing.add("EUR")
+
+    with pytest.raises(MarketDataUnavailableError):
+        chained.current_fx_rate("EUR", "PLN")
+    with pytest.raises(MarketDataUnavailableError):
+        chained.fx_history("EUR", "PLN", date(2026, 10, 1), date(2026, 10, 2))
+
+
+def test_fx_history_names_the_source_it_came_from(
+    chained: MarketDataService,
+    provider: FakeMarketDataProvider,
+    nbp: FakeMarketDataProvider,
+) -> None:
+    window = (date(2026, 10, 1), date(2026, 10, 3))
+    provider.fx_history[("USD", "PLN")] = {date(2026, 10, 1): Decimal("3.6")}
+    nbp.fx_history[("EUR", "PLN")] = {date(2026, 10, 1): Decimal("4.4")}
+
+    assert chained.fx_history("EUR", "PLN", *window) == (
+        "nbp",
+        {date(2026, 10, 1): Decimal("4.4")},
+    )
+    # NBP has nothing for the pair: the next source answers.
+    assert chained.fx_history("USD", "PLN", *window) == (
+        "yahoo",
+        {date(2026, 10, 1): Decimal("3.6")},
+    )
+    assert chained.fx_history("GBP", "PLN", *window) is None
+
+
+def test_backfill_fx_history_stores_the_range_under_its_source(
+    chained: MarketDataService,
+    nbp: FakeMarketDataProvider,
+    currency_repo: MagicMock,
+    fx_rates: MagicMock,
+    session: MagicMock,
+) -> None:
+    usd, pln = SimpleNamespace(id=1, code="USD"), SimpleNamespace(id=2, code="PLN")
+    currency_repo.find_by_code.side_effect = {"USD": usd, "PLN": pln}.get
+    rates = {date(2026, 10, 1): Decimal("3.6"), date(2026, 10, 2): Decimal("3.7")}
+    nbp.fx_history[("USD", "PLN")] = rates
+    fx_rates.record_rates.return_value = 2
+
+    stored = chained.backfill_fx_history(
+        "USD", "PLN", date(2026, 10, 1), date(2026, 10, 3)
+    )
+
+    assert stored == 2
+    fx_rates.record_rates.assert_called_once_with(usd, pln, rates, source="nbp")
+    session.commit.assert_called_once()
+
+
+def test_backfill_fx_history_without_rates_stores_nothing(
+    chained: MarketDataService, fx_rates: MagicMock, session: MagicMock
+) -> None:
+    assert (
+        chained.backfill_fx_history("USD", "PLN", date(2026, 10, 1), date(2026, 10, 3))
+        == 0
+    )
+
+    fx_rates.record_rates.assert_not_called()
+    session.commit.assert_not_called()
+
+
+def test_refresh_currency_rates_asks_each_source_for_what_is_still_missing(
+    chained: MarketDataService,
+    provider: FakeMarketDataProvider,
+    nbp: FakeMarketDataProvider,
+    currency_repo: MagicMock,
+    fx_rates: MagicMock,
+) -> None:
+    pln, eur, chf, xyz = (
+        SimpleNamespace(id=i, code=code, exchange_rate=Decimal(1))
+        for i, code in enumerate(("PLN", "EUR", "CHF", "XYZ"), start=1)
+    )
+    currency_repo.list_all.return_value = [pln, eur, chf, xyz]
+    nbp.rates[("EUR", "PLN")] = Decimal("4.4")
+    provider.rates[("CHF", "PLN")] = Decimal("4.9")
+
+    updated = chained.refresh_currency_rates("PLN")
+
+    assert updated == 3  # PLN itself, EUR from NBP, CHF from Yahoo; XYZ unquoted
+    sources = {
+        call.args[0].code: call.kwargs["source"]
+        for call in fx_rates.record_rate.call_args_list
+    }
+    assert sources == {"EUR": "nbp", "CHF": "yahoo"}
+    # Yahoo is not asked about what NBP already answered.
+    assert ("fx", "EUR", "PLN") not in provider.calls
