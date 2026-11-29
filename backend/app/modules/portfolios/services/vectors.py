@@ -78,8 +78,20 @@ logger = logging.getLogger(__name__)
 
 _DAY_SECONDS = 24 * 60 * 60
 _SATURDAY = 5
+# How far before the range start a close or rate is looked up, so a range that opens
+# on a weekend or holiday starts from the last close before it, not the next one.
+_LOOKBACK_DAYS = 7
+# A stored value this many days or fewer before a day still covers it.
+_REACH_DAYS = 4
 _ZERO = Decimal("0")
 _ONE = Decimal("1")
+
+
+def _reaches(history: dict[date, Decimal], day: date) -> bool:
+    """Whether stored values cover `day`: one on that day or in the few days before
+    it (a weekend or holiday has no close of its own)."""
+    window_start = day - timedelta(days=_REACH_DAYS)
+    return any(window_start <= stored <= day for stored in history)
 
 
 class VectorCalculator:
@@ -161,6 +173,12 @@ class VectorCalculator:
             latest = current()
             if latest is not None:
                 values[-1] = float(latest)
+        if values[0] is None:
+            # A range that opens on a weekend or holiday starts from the last value
+            # before it; only without one is the first later value carried backward.
+            before = [day for day in history if day < first_day]
+            if before:
+                values[0] = float(history[max(before)])
         return np.array(filled_series(values, label), dtype=float)
 
     def _close_vector(self, ticker: str, ordered: Sequence[Operation]) -> Vector:
@@ -206,18 +224,22 @@ class VectorCalculator:
         start, end = self._start.date(), self._end.date()
         history = self._read_closes(asset.id, start, end)
         first_held = max(start, naive_utc(ordered[0].operation_date).date())
-        if not history or min(history) > first_held:
-            self._market_data.backfill_closes([asset], start, end)
+        if not _reaches(history, first_held):
+            # From the lookback on: a range opening on a weekend needs the close before.
+            lookback = start - timedelta(days=_LOOKBACK_DAYS)
+            self._market_data.backfill_closes([asset], lookback, end)
             history = self._read_closes(asset.id, start, end)
         return history
 
     def _read_closes(
         self, asset_id: int, start: date, end: date
     ) -> dict[date, Decimal]:
-        """Stored closes for `start <= day < end`, one per day (the winning source);
-        a single-day range (`start == end`) reads that day."""
+        """Stored closes for `start <= day < end`, one per day (the winning source),
+        plus those of the days just before `start` (see `_LOOKBACK_DAYS`); a
+        single-day range (`start == end`) reads that day."""
         last = max(start, end - timedelta(days=1))
-        series = self._prices.series(asset_id, from_date=start, to_date=last)
+        first = start - timedelta(days=_LOOKBACK_DAYS)
+        series = self._prices.series(asset_id, from_date=first, to_date=last)
         return {item.day: item.close for item in series.items}
 
     def _current_close(self, asset: Asset) -> Decimal | None:
@@ -258,11 +280,15 @@ class VectorCalculator:
         provider's history is read instead, without storing it (no FX backfill yet)."""
         start, end = self._start.date(), self._end.date()
         last = max(start, end - timedelta(days=1))
-        rows = self._fx.history(currency, target, from_date=start, to_date=last)
+        first = start - timedelta(days=_LOOKBACK_DAYS)
+        rows = self._fx.history(currency, target, from_date=first, to_date=last)
         history = daily_rates(rows)
-        if history and min(history) <= start:
+        if _reaches(history, start):
             return history
-        return self._market_data.fx_history(currency, target, start, end)
+        # The provider's end is exclusive: a single-day range still asks for its day.
+        return self._market_data.fx_history(
+            currency, target, first, max(end, start + timedelta(days=1))
+        )
 
     def _current_rate(self, currency: str, target: str) -> Decimal | None:
         """Decision DEC-14 for rates: the stored rate while fresh, else the provider."""
@@ -401,9 +427,13 @@ class VectorCalculator:
                     end=self._end.date(),
                     length=self.length,
                     rate_vector=self.rate_vector,
+                    backfill=self._backfill_closes,
                 )
             )
         return self._benchmarks
+
+    def _backfill_closes(self, asset: Asset, start: date, end: date) -> None:
+        self._market_data.backfill_closes([asset], start, end)
 
 
 # Request key -> vector. `pocket_value_vector` is the frontend's historical name.
