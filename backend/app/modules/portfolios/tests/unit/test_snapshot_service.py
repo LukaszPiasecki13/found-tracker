@@ -16,6 +16,7 @@ from app.core.market_data import MarketDataUnavailableError
 from app.infrastructure.sql.repository import SQLRepository
 from app.modules.portfolios.domain import DailySnapshotBuilder, PortfolioLedger
 from app.modules.portfolios.models import PortfolioDaily
+from app.modules.portfolios.services import snapshots
 from app.modules.portfolios.services.snapshots import (
     TWR_PENDING,
     SnapshotService,
@@ -106,6 +107,11 @@ def _closes(day: date) -> Decimal:
     return D("100") if day <= date(2026, 1, 6) else D("110")
 
 
+@pytest.fixture(autouse=True)
+def _forget_unfillable_gaps() -> None:
+    snapshots._UNFILLABLE.clear()
+
+
 @pytest.fixture
 def stored() -> list[PortfolioDaily]:
     return []
@@ -139,7 +145,9 @@ def prices() -> MagicMock:
     prices = MagicMock()
     prices.series.side_effect = _series(_closes)
     # Every asset has closes unless a test says otherwise.
-    prices.latest_quotes.side_effect = lambda assets: {a.id: object() for a in assets}
+    prices.latest_quotes.side_effect = lambda assets: {
+        a.id: SimpleNamespace(source="yahoo") for a in assets
+    }
     # ... and a stored close on every day it is asked about.
     prices.find_close.side_effect = lambda asset_id, day: SimpleNamespace(
         price_date=day
@@ -684,3 +692,43 @@ def test_refresh_stale_rebuilds_the_owners_portfolios_or_every_one(
 
     assert service.refresh_stale() == 1
     portfolio_repo.list_all.assert_called_once_with()
+
+
+def test_an_asset_priced_by_hand_is_not_waited_for(
+    service: SnapshotService,
+    portfolio: Any,
+    prices: MagicMock,
+    stored: list[PortfolioDaily],
+) -> None:
+    # A manual price has no provider history the background job could fetch.
+    prices.latest_quotes.side_effect = lambda assets: {
+        a.id: SimpleNamespace(source="manual") for a in assets
+    }
+    prices.find_close.side_effect = lambda asset_id, day: None
+
+    result = service.twr(portfolio, D("1100"))
+
+    assert result is not None
+    assert not result.pending
+    prices.find_close.assert_not_called()
+
+
+def test_a_gap_the_provider_could_not_fill_ends_the_waiting_for_the_day(
+    service: SnapshotService,
+    portfolio: Any,
+    prices: MagicMock,
+    today: list[date],
+) -> None:
+    prices.find_close.side_effect = lambda asset_id, day: None  # nothing stored
+    # The history has a hole, so the rebuild cannot finish.
+    prices.series.side_effect = lambda asset_id, *, from_date, to_date, fill: (
+        SimpleNamespace(items=[SimpleNamespace(day=date(2026, 1, 5), close=D("100"))])
+    )
+    assert service.twr(portfolio, D("1100")) == TWR_PENDING
+
+    assert service.refresh(portfolio) is False
+
+    # The return is unknown now, not pending, until the day is over.
+    assert service.twr(portfolio, D("1100")) is None
+    today[0] = TODAY + timedelta(days=1)
+    assert service.twr(portfolio, D("1100")) == TWR_PENDING

@@ -442,7 +442,8 @@ def test_cached_prices_are_not_downloaded_again_and_unknown_ones_are_remembered(
     from app.infrastructure.market_data.cache import TtlCache
 
     cached = YahooFinanceProvider(TtlCache())
-    download.frame = _download_frame({"AAPL": [190.5]})
+    # Yahoo answers for NOPE with a column that has no close: that is remembered.
+    download.frame = _download_frame({"AAPL": [190.5], "NOPE": []})
 
     cached.fetch_prices(["AAPL", "NOPE"])
     prices = cached.fetch_prices(["AAPL", "NOPE", "MSFT"])
@@ -491,3 +492,25 @@ def test_fetch_close_histories_returns_each_ticker_and_raises_on_any_failure(
     FakeTicker.error = RuntimeError("rate limited")
     with pytest.raises(MarketDataUnavailableError):
         provider.fetch_close_histories(["AAPL"], date(2026, 1, 5), date(2026, 1, 6))
+
+
+def test_an_empty_or_partial_download_is_not_remembered_as_no_price(
+    download: FakeDownload,
+) -> None:
+    from app.infrastructure.market_data.cache import TtlCache
+
+    cached = YahooFinanceProvider(TtlCache())
+    # Rate limited: nothing at all; then only one of two tickers.
+    download.frame = None
+    assert cached.fetch_prices(["AAPL", "MSFT"]) == {}
+    download.frame = _download_frame({"AAPL": [190.5]})
+    assert cached.fetch_prices(["AAPL", "MSFT"]) == {"AAPL": Decimal("190.5")}
+
+    # MSFT was asked again each time; AAPL is cached now.
+    assert download.calls == [["AAPL", "MSFT"], ["AAPL", "MSFT"]]
+    download.frame = _download_frame({"MSFT": [400.0]})
+    assert cached.fetch_prices(["AAPL", "MSFT"]) == {
+        "AAPL": Decimal("190.5"),
+        "MSFT": Decimal("400.0"),
+    }
+    assert download.calls[-1] == ["MSFT"]

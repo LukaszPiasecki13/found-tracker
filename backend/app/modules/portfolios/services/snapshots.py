@@ -28,9 +28,10 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.market_data import MarketDataUnavailableError
 from app.core.utils import utc_today
+from app.modules.assets.constants import SOURCE_YAHOO
 from app.modules.assets.models import Asset
 from app.modules.assets.services.market_data import MarketDataService
-from app.modules.assets.services.prices import PriceService
+from app.modules.assets.services.prices import PriceQuote, PriceService
 from app.modules.portfolios.domain import (
     TWR_METHOD,
     Closes,
@@ -98,6 +99,13 @@ class _HistoryMissingError(Exception):
     """A held asset's stored closes do not reach the days to build."""
 
 
+# Portfolios (by id) whose background rebuild found a gap in the closes that the
+# provider could not fill, and the day it did. Until the day ends their return is
+# unknown (`None`), not pending: waiting would be for nothing. Per process, like the
+# provider cache; a restart just tries once more.
+_UNFILLABLE: dict[int, date] = {}
+
+
 class SnapshotService:
     """Daily rows and the return of the owner's portfolios.
 
@@ -156,11 +164,11 @@ class SnapshotService:
             # session is rolled back first, or every later query of the request
             # would fail on the aborted transaction too.
             with self._daily.recover_on_db_error():
-                quoted = set(self._prices.latest_quotes(assets))
+                quotes = self._prices.latest_quotes(assets)
                 previous = self._previous_row(
-                    portfolio, dated, assets, foreign, quoted, today - _ONE_DAY
+                    portfolio, dated, assets, foreign, quotes, today - _ONE_DAY
                 )
-                priceless = {asset.id for asset in assets} - quoted
+                priceless = {asset.id for asset in assets} - set(quotes)
                 if priceless or foreign:
                     index = self._index_today(dated, assets, foreign, previous, today)
                 else:
@@ -183,7 +191,8 @@ class SnapshotService:
         """Store the portfolio's daily rows from the first stale day to yesterday,
         after storing the provider's closes of those days (`backfill_closes`).
         `True` when the rows are current afterwards. A provider failure, a missing
-        close or a database error is logged and leaves the rows for the next run.
+        close or a database error is logged and leaves the rows for the next run; a
+        gap the provider cannot fill is remembered for the day (`_UNFILLABLE`).
 
         The background path (ADR-0024): a request never waits for it."""
         history = self._operations.list_by_portfolio(portfolio.id)
@@ -195,14 +204,23 @@ class SnapshotService:
         yesterday = self._today() - _ONE_DAY
         try:
             with self._daily.recover_on_db_error():
-                return self._is_current(
+                current = self._is_current(
                     portfolio, first_day, yesterday
                 ) or self._rebuild(portfolio, assets, foreign, first_day, yesterday)
-        except MarketDataUnavailableError, PortfolioDomainError, SQLAlchemyError:
+        except PortfolioDomainError:
+            _UNFILLABLE[portfolio.id] = self._today()
             logger.info(
                 "Daily rows of portfolio %s not rebuilt", portfolio.id, exc_info=True
             )
             return False
+        except MarketDataUnavailableError, SQLAlchemyError:
+            logger.info(
+                "Daily rows of portfolio %s not rebuilt", portfolio.id, exc_info=True
+            )
+            return False
+        if current:
+            _UNFILLABLE.pop(portfolio.id, None)
+        return current
 
     def refresh_stale(self, owner_id: int | None = None) -> int:
         """`refresh` every portfolio of `owner_id`, or of every owner when `None`;
@@ -220,7 +238,7 @@ class SnapshotService:
         dated: list[DatedOperation],
         assets: list[Asset],
         foreign: set[int],
-        quoted: set[int],
+        quotes: dict[int, PriceQuote],
         yesterday: date,
     ) -> DailyRow | None:
         """The row of yesterday (or of the last day before it): the stored one when
@@ -236,7 +254,10 @@ class SnapshotService:
         start = kept.day + _ONE_DAY if kept is not None else first_day
         if start > yesterday:
             return previous
-        if self._history_missing(dated, assets, quoted, start, yesterday):
+        waiting_is_pointless = _UNFILLABLE.get(portfolio.id) == self._today()
+        if not waiting_is_pointless and self._history_missing(
+            dated, assets, quotes, start, yesterday
+        ):
             raise _HistoryMissingError
         rows = self._build(dated, assets, foreign, start, yesterday, kept)
         return rows[-1] if rows else previous
@@ -245,14 +266,15 @@ class SnapshotService:
         self,
         dated: list[DatedOperation],
         assets: list[Asset],
-        quoted: set[int],
+        quotes: dict[int, PriceQuote],
         start: date,
         end: date,
     ) -> bool:
-        """Whether an asset with stored closes has none within `_LOOKBACK` before
-        the first day of `start..end` it is traded by: only the background
+        """Whether an asset priced by the provider has no close within `_LOOKBACK`
+        before the first day of `start..end` it is traded by: only the background
         `refresh` may fetch that history. An asset without any close is valued at
-        its last trade, by `refresh` as much as here, so it needs nothing."""
+        its last trade, by `refresh` as much as here, so it needs nothing; one priced
+        by hand or by the bond feed has no provider history to wait for."""
         first_trade: dict[int, date] = {}
         for item in dated:
             asset_id = item.operation.asset_id
@@ -260,7 +282,12 @@ class SnapshotService:
                 earliest = first_trade.get(asset_id, item.day)
                 first_trade[asset_id] = min(item.day, earliest)
         for asset in assets:
-            if asset.id not in quoted or asset.id not in first_trade:
+            quote = quotes.get(asset.id)
+            if (
+                quote is None
+                or quote.source != SOURCE_YAHOO
+                or asset.id not in first_trade
+            ):
                 continue
             needed = max(start, first_trade[asset.id])
             if needed > end:

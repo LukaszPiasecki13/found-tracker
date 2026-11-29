@@ -91,7 +91,9 @@ class YahooFinanceProvider:
     def fetch_prices(self, tickers: Sequence[str]) -> dict[str, Decimal]:
         """The latest daily close of each ticker - during a session, the price of
         the moment - from one `yf.download` for every ticker not cached. A ticker
-        Yahoo has no row for is absent (and remembered as such for a while)."""
+        Yahoo answered nothing for is absent; that is remembered for a while only
+        when Yahoo did answer for it (a column with no close) - an empty or partial
+        answer is how a rate limit looks, and must be asked again."""
         prices: dict[str, Decimal] = {}
         missing: list[str] = []
         for ticker in dict.fromkeys(tickers):
@@ -105,15 +107,20 @@ class YahooFinanceProvider:
             elif isinstance(cached, Decimal):
                 prices[ticker] = cached
         if missing:
-            fetched = self._download_last_closes(missing)
+            fetched, answered = self._download_last_closes(missing)
             for ticker in missing:
-                if self._cache is not None:
+                if self._cache is not None and (
+                    ticker in fetched or ticker in answered
+                ):
                     self._cache.put(("price", ticker), fetched.get(ticker))
                 if ticker in fetched:
                     prices[ticker] = fetched[ticker]
         return prices
 
-    def _download_last_closes(self, tickers: list[str]) -> dict[str, Decimal]:
+    def _download_last_closes(
+        self, tickers: list[str]
+    ) -> tuple[dict[str, Decimal], set[str]]:
+        """The last close of each ticker, and the tickers Yahoo answered for."""
         try:
             frame = yf.download(
                 tickers,
@@ -131,11 +138,11 @@ class YahooFinanceProvider:
                 f"Could not fetch prices for {len(tickers)} tickers"
             ) from exc
         if frame is None or frame.empty:
-            return {}
+            return {}, set()
         closes: dict[str, Decimal] = {}
-        tickers_in_frame = set(frame.columns.get_level_values(0))
+        answered = set(frame.columns.get_level_values(0)) & set(tickers)
         for ticker in tickers:
-            if ticker not in tickers_in_frame:
+            if ticker not in answered:
                 continue
             column = frame[ticker].get("Close")
             if column is None:
@@ -145,7 +152,7 @@ class YahooFinanceProvider:
                 if price:
                     closes[ticker] = price
                     break
-        return closes
+        return closes, answered
 
     def fetch_fx_rate(self, from_code: str, to_code: str) -> Decimal | None:
         return self._cached(

@@ -20,23 +20,23 @@ Otwarcie aplikacji było wolne, bo odczyt portfeli, wykresów i pozycji wołał 
 
 ## Decyzja
 
-**1. Odczyt nie woła dostawcy.** `SnapshotService.twr()` składa brakujące dni w pamięci z zapisanych cen i niczego nie zapisuje. Gdy historia ceny posiadanego waloru nie sięga dni do zbudowania (`find_close` brak lub starszy niż `_LOOKBACK`), zwraca `TWR_PENDING`: API oddaje `total_return_pct = null` i `return_pending = true`. Walor bez żadnej ceny nadal wyceniany po cenie ostatniej transakcji (`last_trade`, [ADR-0022](0022-tickery-i-wycena-bez-notowan.md)) i nie jest „pending”.
+**1. Odczyt nie woła dostawcy.** `SnapshotService.twr()` składa brakujące dni w pamięci z zapisanych cen i niczego nie zapisuje. Gdy historia ceny posiadanego waloru wycenianego przez dostawcę (źródło `yahoo`) nie sięga dni do zbudowania (`find_close` brak lub starszy niż `_LOOKBACK`), zwraca `TWR_PENDING`: API oddaje `total_return_pct = null` i `return_pending = true`. Walor wyceniany ręcznie lub z danych obligacji nie ma historii u dostawcy, więc nie jest „pending”. Gdy tło nie potrafi uzupełnić luki (`PortfolioDomainError`), portfel trafia do pamięci procesu na resztę dnia (`_UNFILLABLE`) i zwrot jest `null`, nie „pending” — czekanie nie ma sensu. Walor bez żadnej ceny nadal wyceniany po cenie ostatniej transakcji (`last_trade`, [ADR-0022](0022-tickery-i-wycena-bez-notowan.md)) i nie jest „pending”.
 
 **2. Zapis w tle.** `SnapshotService.refresh()` / `refresh_stale()` robią to, co robił odczyt (backfill cen, przebudowa od `dirty_from`, blokada wiersza portfela). Uruchamiają je wyłącznie `portfolios/entrypoints.py` ([ADR-0017](0017-zadania-w-tle-i-cli.md) pkt 4):
 - pierwsze żądanie dnia: `daily_refresh` = odświeżenie rynku (`assets.daily_refresh`), potem przebudowa wszystkich portfeli;
 - zapisy operacji i importu (`schedule_snapshot_refresh`) oraz odczyt zwracający `return_pending`: przebudowa portfeli właściciela;
-- jeden przebieg na właściciela w procesie (`_running`); drugi jest pomijany.
+- jeden przebieg na właściciela w procesie; żądanie przychodzące w trakcie przebiegu nie jest gubione — przebieg robi jeszcze jedno okrążenie (`_again`).
 `start_daily_refresh` przeniesiono z `assets` do `portfolios/dependencies.py` (woła entrypoint `portfolios`, który woła `assets`; kierunek zależności bez zmian, [ADR-0006](0006-cross-module-wylacznie-przez-serwisy.md)).
 
 **3. Historia kursów w bazie** (zastępuje „brak backfillu FX” z DEC-13). Gdy zapisana historia pary nie sięga początku zakresu, `MarketDataService.backfill_fx_history()` zapisuje kursy zakresu (`FxRateService.record_rates`, jeden `INSERT … ON CONFLICT`) i wykres czyta je z bazy; następne żądanie nie pyta dostawcy. Zapis idzie w osobnej transakcji, jak `backfill_closes` ([ADR-0015](0015-historia-cen-i-kursow.md)).
 
-**4. Tolerancja pierwszego dnia.** Historia „sięga” początku zakresu, gdy jej pierwszy wpis jest późniejszy najwyżej o 7 dni (`_FIRST_VALUE_TOLERANCE`): na weekend/święto nie ma notowania, więc ponowne pytanie niczego by nie dodało.
+**4. Tolerancja pierwszego dnia.** Historia „sięga” początku zakresu, gdy jej pierwszy wpis niesyntetyczny (nie dzisiejsza cena/kurs z dziennego odświeżenia) jest późniejszy najwyżej o 5 dni (`_FIRST_VALUE_TOLERANCE`): na weekend/święto nie ma notowania, więc ponowne pytanie niczego by nie dodało.
 
-**5. Źródła kursów w kolejności** (`MarketDataService(fx_sources=…)`, składane w `assets/wiring.py`): `nbp`, potem `yahoo`. Para trafia do pierwszego źródła, które ją notuje; awaria źródła przekazuje parę dalej; awaria wszystkich to `MarketDataUnavailableError`. Kurs NBP to średni z dnia roboczego (nie notowanie ciągłe); zapisywany ze `source="nbp"`, a przy równych dniach źródła rozstrzyga nazwa ([ADR-0015](0015-historia-cen-i-kursow.md): `manual` wygrywa zawsze). Port `FxRateProvider` wydzielono z `MarketDataProvider`.
+**5. Źródła kursów w kolejności** (`MarketDataService(fx_sources=…)`, składane w `assets/wiring.py`): `nbp`, potem `yahoo`. Para trafia do pierwszego źródła, które ją notuje; awaria źródła przekazuje parę dalej; `MarketDataUnavailableError` tylko gdy żadne źródło nie odpowiedziało. NBP podaje kurs „bieżący” wyłącznie z tabeli z dzisiejszą datą (przed publikacją, w weekend i święto odpowiada następne źródło), historię zawsze pod prawdziwą datą tabeli. Kurs NBP to średni z dnia roboczego (nie notowanie ciągłe); zapisywany ze `source="nbp"`, a przy równych dniach źródła rozstrzyga nazwa ([ADR-0015](0015-historia-cen-i-kursow.md): `manual` wygrywa zawsze). Port `FxRateProvider` wydzielono z `MarketDataProvider`.
 
-**6. Adapter Yahoo.** `fetch_prices` / `fetch_fx_rates` — jedno `yf.download` na wiele tickerów (ostatni close, bez `Ticker.info`); `fetch_close_histories` — historie równolegle (do 6 wątków; pierwsza awaria przerywa zapis, żeby nie zapisać historii z cicho brakującym walorem); `TtlCache` w procesie: notowania i ceny 5 min, historie 6 h; błędy nie są cache'owane. `fetch_quote` (opis instrumentu) zostaje dla wyszukiwania i dodawania waloru.
+**6. Adapter Yahoo.** `fetch_prices` / `fetch_fx_rates` — jedno `yf.download` na wiele tickerów (ostatni close, bez `Ticker.info`); `fetch_close_histories` — historie równolegle (do 6 wątków; pierwsza awaria przerywa zapis, żeby nie zapisać historii z cicho brakującym walorem); `TtlCache` w procesie: notowania i ceny 5 min, historie 6 h; błędy nie są cache'owane, brak ceny też nie, o ile Yahoo nie odpowiedział za ten ticker (pusta lub częściowa odpowiedź to zwykle limit zapytań). `fetch_quote` (opis instrumentu) zostaje dla wyszukiwania i dodawania waloru.
 
-**7. Frontend.** Odpowiedzi `pockets`, `positions`, wykresów i podziału walutowego trafiają do `localStorage` (`lib/queryPersistence.ts`, bez nowej zależności; `dehydrate`/`hydrate` z TanStack Query) na ≤ 24 h; start pokazuje je od razu i odświeża w tle. Zapis jest kasowany przy wylogowaniu i nie zawiera tokenów. `return_pending` odpytywane co 3 s, maks. 10 razy.
+**7. Frontend.** Odpowiedzi `pockets`, `positions`, wykresów i podziału walutowego trafiają do `localStorage` (`lib/queryPersistence.ts`, bez nowej zależności; `dehydrate`/`hydrate` z TanStack Query) na ≤ 24 h; start pokazuje je od razu i odświeża w tle. Zapis jest kasowany razem z tokenami (`tokenStorage.clear()`, każda ścieżka końca sesji) i nie zawiera tokenów. `return_pending` odpytywane co 3 s, maks. 10 razy.
 
 ## Rozpatrywane alternatywy
 
@@ -51,6 +51,6 @@ Otwarcie aplikacji było wolne, bo odczyt portfeli, wykresów i pozycji wołał 
 - (+) `GET /portfolios`, `/positions`, wykresy czytają bazę; Yahoo i NBP nie leżą na ścieżce odpowiedzi.
 - (+) Wykres walutowy dociąga historię raz; ceny w jednym wywołaniu zamiast N.
 - (−) Pierwszy odczyt portfela z nową/niepełną historią pokazuje TWR jako „w obliczaniu”, dopóki zadanie w tle nie skończy (zwykle sekundy).
-- (−) Kurs NBP jest średnim dnia roboczego; w weekend obowiązuje piątkowy.
+- (−) Kurs NBP jest średnim dnia roboczego; w weekend i przed południem bieżący kurs pochodzi z Yahoo.
 - (−) Cache w pamięci procesu: restart go czyści, a kilka procesów nie dzieli.
 - Wymaga akceptacji człowieka (status `Proposed`); do tego czasu nie przepisuj istniejącego kodu „przy okazji”.

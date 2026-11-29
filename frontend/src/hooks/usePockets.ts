@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { pocketService } from '../services/pocketService';
 import type { CreatePocketRequest, Pocket, UpdatePocketRequest } from '../types/api';
@@ -21,23 +21,32 @@ export const pendingPollInterval = (
     ? PENDING_POLL_INTERVAL_MS
     : false;
 
-const usePendingReturnPolling = () => {
-  const polls = useRef(0);
-  return (pockets: Pocket[] | undefined): number | false => {
-    const interval = pendingPollInterval(pockets, polls.current);
-    polls.current =
-      interval === false && !pockets?.some((p) => p.return_pending) ? 0 : polls.current + 1;
-    return interval;
-  };
+/** Counts the reads finished while a return is pending, so the polling budget is spent by
+ * polls - not by renders, nor by react-query asking for the interval. The count starts over
+ * once nothing is pending. */
+const useCountPendingPolls = (
+  polls: RefObject<number>,
+  isPending: boolean,
+  dataUpdatedAt: number
+) => {
+  useEffect(() => {
+    polls.current = isPending ? polls.current + 1 : 0;
+  }, [polls, isPending, dataUpdatedAt]);
 };
 
 export const usePockets = () => {
-  const pollWhilePending = usePendingReturnPolling();
-  return useQuery({
+  const polls = useRef(0);
+  const query = useQuery({
     queryKey: ['pockets'],
     queryFn: pocketService.getPockets,
-    refetchInterval: (query) => pollWhilePending(query.state.data),
+    refetchInterval: (q) => pendingPollInterval(q.state.data, polls.current),
   });
+  useCountPendingPolls(
+    polls,
+    query.data?.some((pocket) => pocket.return_pending) ?? false,
+    query.dataUpdatedAt
+  );
+  return query;
 };
 
 export const usePocket = (id: number) => {
@@ -49,13 +58,16 @@ export const usePocket = (id: number) => {
 };
 
 export const usePocketByName = (name: string) => {
-  const pollWhilePending = usePendingReturnPolling();
-  return useQuery({
+  const polls = useRef(0);
+  const query = useQuery({
     queryKey: ['pockets', 'by-name', name],
     queryFn: () => pocketService.getPocketByName(name),
     enabled: !!name,
-    refetchInterval: (query) => pollWhilePending(query.state.data ? [query.state.data] : undefined),
+    refetchInterval: (q) =>
+      pendingPollInterval(q.state.data ? [q.state.data] : undefined, polls.current),
   });
+  useCountPendingPolls(polls, query.data?.return_pending ?? false, query.dataUpdatedAt);
+  return query;
 };
 
 export const useCreatePocket = () => {

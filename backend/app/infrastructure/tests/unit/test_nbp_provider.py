@@ -62,7 +62,7 @@ def test_the_latest_table_gives_pln_rates_and_cross_rates(
     responder.routes["/A/?format=json"] = lambda: [
         _table("2026-11-27", USD=4.0, EUR=4.4)
     ]
-    provider = NbpFxProvider()
+    provider = NbpFxProvider(today=lambda: date(2026, 11, 27))
 
     assert provider.fetch_fx_rate("USD", "PLN") == Decimal("4.0")
     assert provider.fetch_fx_rate("PLN", "USD") == Decimal("0.25")
@@ -76,8 +76,14 @@ def test_the_latest_table_gives_pln_rates_and_cross_rates(
 def test_a_currency_outside_table_a_is_not_quoted(responder: Responder) -> None:
     responder.routes["/A/?format=json"] = lambda: [_table("2026-11-27", USD=4.0)]
 
-    assert NbpFxProvider().fetch_fx_rate("XYZ", "PLN") is None
-    assert NbpFxProvider().fetch_fx_rate("USD", "XYZ") is None
+    assert (
+        NbpFxProvider(today=lambda: date(2026, 11, 27)).fetch_fx_rate("XYZ", "PLN")
+        is None
+    )
+    assert (
+        NbpFxProvider(today=lambda: date(2026, 11, 27)).fetch_fx_rate("USD", "XYZ")
+        is None
+    )
 
 
 def test_a_history_is_cut_to_the_requested_days(responder: Responder) -> None:
@@ -87,7 +93,7 @@ def test_a_history_is_cut_to_the_requested_days(responder: Responder) -> None:
         _table("2026-11-26", USD=4.2),
     ]
 
-    rates = NbpFxProvider().fetch_fx_close_history(
+    rates = NbpFxProvider(today=lambda: date(2026, 11, 27)).fetch_fx_close_history(
         "USD", "PLN", date(2026, 11, 24), date(2026, 11, 26)
     )
 
@@ -102,7 +108,7 @@ def test_a_long_history_is_fetched_in_windows_under_the_93_day_limit(
 ) -> None:
     responder.routes["?format=json"] = lambda: [_table("2026-01-02", USD=4.0)]
 
-    NbpFxProvider().fetch_fx_close_history(
+    NbpFxProvider(today=lambda: date(2026, 11, 27)).fetch_fx_close_history(
         "USD", "PLN", date(2026, 1, 1), date(2026, 8, 1)
     )
 
@@ -122,7 +128,7 @@ def test_days_without_a_table_are_an_empty_answer_not_an_error(
     responder.routes["?format=json"] = lambda: _http_error(404)
 
     assert (
-        NbpFxProvider().fetch_fx_close_history(
+        NbpFxProvider(today=lambda: date(2026, 11, 27)).fetch_fx_close_history(
             "USD", "PLN", date(2026, 11, 28), date(2026, 11, 29)
         )
         == {}
@@ -140,7 +146,7 @@ def test_network_failures_are_an_outage(
     responder.routes["?format=json"] = lambda: failure
 
     with pytest.raises(MarketDataUnavailableError):
-        NbpFxProvider().fetch_fx_rate("USD", "PLN")
+        NbpFxProvider(today=lambda: date(2026, 11, 27)).fetch_fx_rate("USD", "PLN")
 
 
 @pytest.mark.parametrize(
@@ -152,7 +158,7 @@ def test_an_unexpected_payload_is_an_outage(responder: Responder, payload: Any) 
     responder.routes["?format=json"] = lambda: payload
 
     with pytest.raises(MarketDataUnavailableError):
-        NbpFxProvider().fetch_fx_rate("USD", "PLN")
+        NbpFxProvider(today=lambda: date(2026, 11, 27)).fetch_fx_rate("USD", "PLN")
 
 
 def test_a_malformed_single_rate_is_skipped(responder: Responder) -> None:
@@ -161,16 +167,31 @@ def test_a_malformed_single_rate_is_skipped(responder: Responder) -> None:
     table["rates"].append({"code": "GBP", "mid": 0})
     responder.routes["?format=json"] = lambda: [table]
 
-    assert NbpFxProvider().fetch_fx_rates(["USD", "EUR", "GBP"], "PLN") == {
-        "USD": Decimal("4.0")
-    }
+    assert NbpFxProvider(today=lambda: date(2026, 11, 27)).fetch_fx_rates(
+        ["USD", "EUR", "GBP"], "PLN"
+    ) == {"USD": Decimal("4.0")}
 
 
 def test_the_cache_spares_the_second_request(responder: Responder) -> None:
     responder.routes["?format=json"] = lambda: [_table("2026-11-27", USD=4.0)]
-    provider = NbpFxProvider(TtlCache())
+    provider = NbpFxProvider(TtlCache(), today=lambda: date(2026, 11, 27))
 
     provider.fetch_fx_rate("USD", "PLN")
     provider.fetch_fx_rate("USD", "PLN")
 
     assert len(responder.urls) == 1
+
+
+def test_the_latest_table_of_an_earlier_day_is_not_todays_rate(
+    responder: Responder,
+) -> None:
+    responder.routes["/A/?format=json"] = lambda: [_table("2026-11-27", USD=4.0)]
+    saturday = NbpFxProvider(today=lambda: date(2026, 11, 28))
+
+    assert saturday.fetch_fx_rate("USD", "PLN") is None
+    assert saturday.fetch_fx_rates(["USD"], "PLN") == {}
+    # A history still holds Friday's rate under Friday's date.
+    responder.routes["?format=json"] = lambda: [_table("2026-11-27", USD=4.0)]
+    assert saturday.fetch_fx_close_history(
+        "USD", "PLN", date(2026, 11, 27), date(2026, 11, 28)
+    ) == {date(2026, 11, 27): Decimal("4.0")}

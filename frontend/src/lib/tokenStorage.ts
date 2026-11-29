@@ -1,6 +1,8 @@
 // JWT pair storage. `localStorage` is a documented deviation from the security checklist
 // (ADR-0012); every read and write of the tokens goes through this module so a later move
 // to httpOnly cookies touches one file.
+import { clearPersistedQueryCache } from './queryPersistence';
+
 const ACCESS_KEY = 'access';
 const REFRESH_KEY = 'refresh';
 
@@ -21,8 +23,10 @@ export const tokenStorage = {
     }
   },
 
+  /** Forgets the tokens and, with them, the saved answers that belonged to that user. */
   clear(): void {
     localStorage.removeItem(ACCESS_KEY);
     localStorage.removeItem(REFRESH_KEY);
+    clearPersistedQueryCache();
   },
 };

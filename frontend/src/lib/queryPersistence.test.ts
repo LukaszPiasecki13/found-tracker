@@ -1,6 +1,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearPersistedQueryCache, persistQueryCache, restoreQueryCache } from './queryPersistence';
+import { tokenStorage } from './tokenStorage';
 
 const STORAGE_KEY = 'fundtracker.query-cache.v1';
 
@@ -132,5 +133,15 @@ describe('query cache persistence', () => {
     expect(() => restoreQueryCache(client, broken)).not.toThrow();
     expect(() => clearPersistedQueryCache(broken)).not.toThrow();
     stop();
+  });
+
+  it('is dropped with the tokens, whichever path ends the session', () => {
+    localStorage.setItem(STORAGE_KEY, '{"savedAt":1,"state":{}}');
+    tokenStorage.save('access', 'refresh');
+
+    tokenStorage.clear();
+
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+    expect(tokenStorage.getAccess()).toBeNull();
   });
 });

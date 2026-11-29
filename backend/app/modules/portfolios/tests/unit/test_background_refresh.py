@@ -66,24 +66,40 @@ def test_refresh_snapshots_rebuilds_through_the_snapshot_service(
     service.refresh_stale.assert_called_once_with(7)
 
 
-def test_a_second_rebuild_for_the_same_owner_is_skipped_while_one_runs(
+def test_a_request_during_a_rebuild_makes_it_go_round_once_more(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     nested: list[int | None] = []
+    runs: list[int | None] = []
     service = MagicMock()
 
     def refresh_stale(owner_id: int | None) -> int:
-        # A request scheduling the same owner while this run is still going.
-        nested.append(entrypoints.refresh_snapshots(owner_id, _scope))
-        return 1
+        runs.append(owner_id)
+        if len(runs) == 1:
+            # A write schedules the same owner while this run is still going.
+            nested.append(entrypoints.refresh_snapshots(owner_id, _scope))
+        return len(runs)
 
     service.refresh_stale.side_effect = refresh_stale
     monkeypatch.setattr(entrypoints, "build_snapshot_service", lambda _: service)
 
-    assert entrypoints.refresh_snapshots(7, _scope) == 1
+    assert entrypoints.refresh_snapshots(7, _scope) == 2
 
+    # The nested request was not run on top, and not lost either.
     assert nested == [None]
-    # Released afterwards: the next run goes ahead.
+    assert runs == [7, 7]
+    # Released afterwards: the next run goes ahead once.
+    assert entrypoints.refresh_snapshots(7, _scope) == 3
+
+
+def test_a_failed_rebuild_releases_the_owner(monkeypatch: pytest.MonkeyPatch) -> None:
+    service = MagicMock()
+    service.refresh_stale.side_effect = [RuntimeError("boom"), 1]
+    monkeypatch.setattr(entrypoints, "build_snapshot_service", lambda _: service)
+
+    with pytest.raises(RuntimeError):
+        entrypoints.refresh_snapshots(7, _scope)
+
     assert entrypoints.refresh_snapshots(7, _scope) == 1
 
 

@@ -93,6 +93,8 @@ class FakeStore:
     operations: list[SimpleNamespace] = field(default_factory=list)
     stored: dict[str, dict[date, Decimal]] = field(default_factory=dict)
     stored_fx: dict[str, dict[date, Decimal]] = field(default_factory=dict)
+    # Stored closes taken mid-session (what the daily refresh writes for today).
+    synthetic: dict[str, set[date]] = field(default_factory=dict)
 
     def _ticker(self, asset_id: int) -> str:
         for operation in self.operations:
@@ -106,7 +108,11 @@ class FakeStore:
     ) -> SimpleNamespace:
         closes = self.stored.get(self._ticker(asset_id), {})
         items = [
-            SimpleNamespace(day=day, close=close)
+            SimpleNamespace(
+                day=day,
+                close=close,
+                is_synthetic=day in self.synthetic.get(self._ticker(asset_id), set()),
+            )
             for day, close in sorted(closes.items())
             if from_date <= day <= to_date
         ]
@@ -157,7 +163,9 @@ class FakeStore:
     ) -> list[SimpleNamespace]:
         rates = self.stored_fx.get(f"{from_code}{to_code}", {})
         return [
-            SimpleNamespace(rate_date=day, rate=rate, source="yahoo")
+            SimpleNamespace(
+                rate_date=day, rate=rate, source="yahoo", is_synthetic=False
+            )
             for day, rate in sorted(rates.items())
             if (from_date is None or day >= from_date)
             and (to_date is None or day <= to_date)
@@ -937,3 +945,28 @@ def test_benchmarks_skips_a_ticker_the_service_does_not_know(
     )
 
     assert calculator.benchmarks() == {}
+
+
+def test_todays_synthetic_close_alone_does_not_stand_for_the_history(
+    operation_repo: MagicMock, prices: FakePrices
+) -> None:
+    """The daily refresh stores today's quote; an asset bought a few days ago must
+    still get its provider history, not today's price stretched backwards."""
+    operations = [_op("buy", _at(5), ticker="AAA", quantity="1", price="10")]
+    operation_repo.list_by_owner.return_value = operations
+    prices.history = {"AAA": {date(2025, 1, day): D("10") for day in (5, 6)}}
+    prices.current = {"AAA": D("25")}
+    store = FakeStore(
+        prices,
+        operations,
+        stored={"AAA": {date(2025, 1, 7): D("25")}},
+        synthetic={"AAA": {date(2025, 1, 7)}},
+    )
+
+    body = MetricsService(operation_repo, store, store, store).portfolio_vectors(
+        1, _query('["assets"]')
+    )
+
+    assert ("history", "AAA") in prices.calls
+    # Held from the 5th: 10 on the 5th and 6th (the provider's), 25 today.
+    assert body.root["assets"] == {"AAA": [0.0] * 4 + [10.0, 10.0, 25.0]}

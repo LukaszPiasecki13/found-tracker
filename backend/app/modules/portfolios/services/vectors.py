@@ -77,11 +77,12 @@ from app.modules.portfolios.services.series import Vector, filled_series
 logger = logging.getLogger(__name__)
 
 _DAY_SECONDS = 24 * 60 * 60
-# A stored history "reaches" a day when its first value is at most this much
-# later: no close exists on a weekend or a holiday (the longest exchange break is
-# under a week), and asking the provider again would not produce one - it would
-# only refetch the same history on every request (ADR-0024).
-_FIRST_VALUE_TOLERANCE = timedelta(days=7)
+# A stored history "reaches" a day when its first provider value (not today's
+# synthetic one the daily refresh stores) is at most this much later: no close
+# exists on a weekend or a holiday (the longest exchange break, a holiday week's
+# end, is five days), and asking the provider again would not produce one - it
+# would only refetch the same history on every request (ADR-0024).
+_FIRST_VALUE_TOLERANCE = timedelta(days=5)
 _SATURDAY = 5
 _ZERO = Decimal("0")
 _ONE = Decimal("1")
@@ -211,21 +212,27 @@ class VectorCalculator:
         (`MarketDataService.backfill_closes` commits its own transaction, ADR-0015),
         then read again. A provider failure propagates as MarketDataUnavailableError."""
         start, end = self._start.date(), self._end.date()
-        history = self._read_closes(asset.id, start, end)
+        history, first_solid = self._read_closes(asset.id, start, end)
         first_held = max(start, naive_utc(ordered[0].operation_date).date())
-        if not history or min(history) > first_held + _FIRST_VALUE_TOLERANCE:
+        if first_solid is None or first_solid > first_held + _FIRST_VALUE_TOLERANCE:
             self._market_data.backfill_closes([asset], start, end)
-            history = self._read_closes(asset.id, start, end)
+            history, _ = self._read_closes(asset.id, start, end)
         return history
 
     def _read_closes(
         self, asset_id: int, start: date, end: date
-    ) -> dict[date, Decimal]:
-        """Stored closes for `start <= day < end`, one per day (the winning source);
-        a single-day range (`start == end`) reads that day."""
+    ) -> tuple[dict[date, Decimal], date | None]:
+        """Stored closes for `start <= day < end`, one per day (the winning source),
+        and the first day of one that is not synthetic (a provider's or manual
+        observation, not a quote taken mid-session); a single-day range
+        (`start == end`) reads that day."""
         last = max(start, end - timedelta(days=1))
         series = self._prices.series(asset_id, from_date=start, to_date=last)
-        return {item.day: item.close for item in series.items}
+        closes = {item.day: item.close for item in series.items}
+        first_solid = min(
+            (item.day for item in series.items if not item.is_synthetic), default=None
+        )
+        return closes, first_solid
 
     def _current_close(self, asset: Asset) -> Decimal | None:
         """Decision DEC-14: the latest stored close while it is fresh, the provider's
@@ -260,24 +267,30 @@ class VectorCalculator:
 
     def _stored_rates(self, currency: str, target: str) -> dict[date, Decimal]:
         """Decision DEC-13: the stored daily rates of the pair, used only when they
-        reach the start of the range (within `_FIRST_VALUE_TOLERANCE`). The refresh
-        stores today's rate alone, so a short history would be stretched over the
-        whole range by the fill; then the provider's history of the range is stored
-        first (`MarketDataService.backfill_fx_history` commits its own transaction,
+        reach the start of the range (within `_FIRST_VALUE_TOLERANCE`; today's
+        synthetic rate does not count). The refresh stores today's rate alone, so a
+        short history would be stretched over the whole range by the fill; then the
+        provider's history of the range is stored first
+        (`MarketDataService.backfill_fx_history` commits its own transaction,
         ADR-0024) and read again - the next request finds it stored."""
         start, end = self._start.date(), self._end.date()
-        history = self._read_rates(currency, target, start, end)
-        if history and min(history) <= start + _FIRST_VALUE_TOLERANCE:
+        history, first_solid = self._read_rates(currency, target, start, end)
+        if first_solid is not None and first_solid <= start + _FIRST_VALUE_TOLERANCE:
             return history
         self._market_data.backfill_fx_history(currency, target, start, end)
-        return self._read_rates(currency, target, start, end)
+        return self._read_rates(currency, target, start, end)[0]
 
     def _read_rates(
         self, currency: str, target: str, start: date, end: date
-    ) -> dict[date, Decimal]:
+    ) -> tuple[dict[date, Decimal], date | None]:
+        """Stored rates of the range, and the first day of one that is not
+        synthetic (today's rate the refresh stores is)."""
         last = max(start, end - timedelta(days=1))
         rows = self._fx.history(currency, target, from_date=start, to_date=last)
-        return daily_rates(rows)
+        first_solid = min(
+            (row.rate_date for row in rows if not row.is_synthetic), default=None
+        )
+        return daily_rates(rows), first_solid
 
     def _current_rate(self, currency: str, target: str) -> Decimal | None:
         """Decision DEC-14 for rates: the stored rate while fresh, else the provider."""

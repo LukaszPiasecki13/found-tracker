@@ -16,12 +16,14 @@ from app.modules.portfolios.wiring import build_snapshot_service
 
 logger = logging.getLogger(__name__)
 
-# Owners (`None`: every owner) whose rebuild is running in this process. A read
-# that finds the rows stale schedules a rebuild, and a page fires several reads
-# at once: one run per owner is enough, the others would only fetch the same
-# closes again.
+# Owners (`None`: every owner) whose rebuild is running in this process, and the
+# ones asked again meanwhile. A page fires several reads at once and each may
+# schedule a rebuild: one run per owner is enough, but a write that lands after the
+# running one has read the portfolio must not be lost, so a second request makes the
+# run go round once more instead of being dropped.
 _running: set[int | None] = set()
-_running_lock = Lock()
+_again: set[int | None] = set()
+_lock = Lock()
 
 
 def refresh_snapshots(
@@ -30,17 +32,24 @@ def refresh_snapshots(
     """Rebuild the stale daily rows of `owner_id`'s portfolios (every owner's when
     `None`), storing the provider's closes of the days built first; returns how
     many portfolios are current afterwards, `None` when a rebuild for the same
-    owner is already running."""
-    with _running_lock:
+    owner is already running (it will go round again, so the request is not lost)."""
+    with _lock:
         if owner_id in _running:
+            _again.add(owner_id)
             return None
         _running.add(owner_id)
     try:
-        with scope() as session:
-            return build_snapshot_service(session).refresh_stale(owner_id)
+        while True:
+            with scope() as session:
+                current = build_snapshot_service(session).refresh_stale(owner_id)
+            with _lock:
+                if owner_id not in _again:
+                    return current
+                _again.discard(owner_id)
     finally:
-        with _running_lock:
+        with _lock:
             _running.discard(owner_id)
+            _again.discard(owner_id)
 
 
 def daily_refresh(scope: SessionScope = session_scope) -> None:

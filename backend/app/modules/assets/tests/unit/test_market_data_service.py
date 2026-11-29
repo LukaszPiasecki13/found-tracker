@@ -629,3 +629,16 @@ def test_refresh_currency_rates_asks_each_source_for_what_is_still_missing(
     assert sources == {"EUR": "nbp", "CHF": "yahoo"}
     # Yahoo is not asked about what NBP already answered.
     assert ("fx", "EUR", "PLN") not in provider.calls
+
+
+def test_a_failing_source_does_not_hide_that_another_one_has_no_quote(
+    chained: MarketDataService,
+    nbp: FakeMarketDataProvider,
+) -> None:
+    nbp.failing.add("XYZ")
+
+    # Yahoo answered: it does not quote the pair. That is not an outage.
+    assert chained.current_fx_rate("XYZ", "PLN") is None
+    assert (
+        chained.fx_history("XYZ", "PLN", date(2026, 10, 1), date(2026, 10, 2)) is None
+    )

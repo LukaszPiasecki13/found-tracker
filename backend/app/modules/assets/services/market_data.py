@@ -149,6 +149,7 @@ class MarketDataService:
         from the first source that has any, with that source's name; `None` when
         none has. Raises MarketDataUnavailableError when every source failed."""
         failure: MarketDataUnavailableError | None = None
+        answered = False
         for source, fx_provider in self._fx_sources:
             try:
                 rates = fx_provider.fetch_fx_close_history(
@@ -160,17 +161,20 @@ class MarketDataService:
                 )
                 failure = exc
                 continue
+            answered = True
             if rates:
                 return source, rates
-        if failure is not None:
+        if failure is not None and not answered:
             raise failure
         return None
 
     def current_fx_rate(self, from_code: str, to_code: str) -> Decimal | None:
         """The current rate of `to_code` per `from_code` from the first source that
-        quotes it, `None` when none does. Raises MarketDataUnavailableError when
-        every source failed."""
+        quotes it, `None` when none does (a source that failed does not count as
+        having answered). Raises MarketDataUnavailableError when every source
+        failed."""
         failure: MarketDataUnavailableError | None = None
+        answered = False
         for source, fx_provider in self._fx_sources:
             try:
                 rate = fx_provider.fetch_fx_rate(from_code, to_code)
@@ -178,9 +182,10 @@ class MarketDataService:
                 logger.info("%s FX rate failed for %s/%s", source, from_code, to_code)
                 failure = exc
                 continue
+            answered = True
             if rate is not None:
                 return rate
-        if failure is not None:
+        if failure is not None and not answered:
             raise failure
         return None
 

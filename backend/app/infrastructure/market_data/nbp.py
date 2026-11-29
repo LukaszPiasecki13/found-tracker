@@ -10,7 +10,7 @@ so a long history is fetched in windows.
 """
 
 import json
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from http import HTTPStatus
@@ -18,6 +18,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from app.core.market_data import MarketDataUnavailableError
+from app.core.utils import utc_today
 from app.infrastructure.market_data.cache import TtlCache
 
 _BASE_URL = "https://api.nbp.pl/api/exchangerates/tables/A"
@@ -39,8 +40,11 @@ class NbpFxProvider:
     weekend, a holiday) is an empty answer. Without a `cache` nothing is
     reused."""
 
-    def __init__(self, cache: TtlCache | None = None) -> None:
+    def __init__(
+        self, cache: TtlCache | None = None, today: Callable[[], date] = utc_today
+    ) -> None:
         self._cache = cache
+        self._today = today
 
     def fetch_fx_rate(self, from_code: str, to_code: str) -> Decimal | None:
         return self.fetch_fx_rates([from_code], to_code).get(from_code)
@@ -48,9 +52,12 @@ class NbpFxProvider:
     def fetch_fx_rates(
         self, from_codes: Sequence[str], to_code: str
     ) -> dict[str, Decimal]:
-        """The rates of the latest published table."""
+        """The rates of today's table. The latest table of an earlier day (before
+        the day's publication, a weekend, a holiday) is not "today's rate": the
+        caller stores a current rate under today's date, so the next source - one
+        with live quotes - answers instead."""
         tables = self._latest()
-        if not tables:
+        if not tables or max(tables) != self._today():
             return {}
         mids = tables[max(tables)]
         rates: dict[str, Decimal] = {}
