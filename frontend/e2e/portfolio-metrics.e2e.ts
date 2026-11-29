@@ -105,6 +105,7 @@ interface PortfolioDto {
   total_return_pct: number | null;
   return_method: string | null;
   total_fees: number;
+  realized_pnl: number;
   rate_missing: boolean;
   positions?: PositionDto[];
 }
@@ -468,10 +469,6 @@ test.describe('single-currency PLN portfolio', () => {
   test('API: unrealized P&L uses the FIFO cost basis of the remaining lots (business ADR-0002)', async ({
     api,
   }) => {
-    test.fail(
-      true,
-      'Known gap: FIFO lots (business ADR-0002) are not implemented; the cost basis is the moving average.'
-    );
     const portfolio = await seedPlnPortfolio(api);
     await settleMarketData(api, [portfolio.name]);
     const detail = await getDetail(api, portfolio.id);
@@ -495,18 +492,10 @@ test.describe('single-currency PLN portfolio', () => {
   test('API: realized profit of the portfolio is reported (ADR-0002 decision 6)', async ({
     api,
   }) => {
-    test.fail(
-      true,
-      'Known gap: realized P&L (ADR-0002 decision 6) is not reported anywhere yet (roadmap E8.x).'
-    );
     const portfolio = await seedPlnPortfolio(api);
     const detail = await getDetail(api, portfolio.id);
     // FIFO realized result of the one sale: 5 * 150 - 2 - 5 * 120.50 = 145.50.
-    const realizedKey = Object.keys(detail).find((key) => key.includes('realized'));
-    expect(realizedKey, 'a realized P&L field on the portfolio').toBeDefined();
-    expect(Number((detail as unknown as Record<string, unknown>)[realizedKey ?? '']))
-      // The key is only known at runtime, hence the cast: the DTO has no such field yet.
-      .toBeCloseTo(145.5, 3);
+    expect(Number(detail.realized_pnl)).toBeCloseTo(145.5, 3);
   });
 
   test('API: GET /portfolios/{id}, GET /portfolios/ and GET /portfolios/positions agree', async ({

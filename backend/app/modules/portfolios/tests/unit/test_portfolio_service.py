@@ -113,8 +113,10 @@ def service(
     fx_builder: MagicMock,
     snapshots: MagicMock,
 ) -> PortfolioService:
+    lots = MagicMock()
+    lots.realized_profit_by_portfolio.return_value = {}
     return PortfolioService(
-        portfolio_repo, currencies, PortfolioValuator(), fx_builder, snapshots
+        portfolio_repo, currencies, PortfolioValuator(), fx_builder, snapshots, lots
     )
 
 

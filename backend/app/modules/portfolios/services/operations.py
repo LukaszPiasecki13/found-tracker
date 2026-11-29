@@ -33,7 +33,14 @@ from app.modules.portfolios.exceptions import (
     OperationRejectedError,
     UnknownAssetError,
 )
-from app.modules.portfolios.models import Operation, Portfolio, Position
+from app.modules.portfolios.models import (
+    Lot,
+    LotConsumption,
+    Operation,
+    Portfolio,
+    Position,
+)
+from app.modules.portfolios.repositories.lots import LotRepository
 from app.modules.portfolios.repositories.operations import OperationRepository
 from app.modules.portfolios.repositories.portfolios import PortfolioRepository
 from app.modules.portfolios.repositories.positions import PositionRepository
@@ -105,10 +112,12 @@ class OperationService:
         operation_repo: OperationRepository,
         asset_service: AssetService,
         ledger: PortfolioLedger,
+        lot_repo: LotRepository,
     ) -> None:
         self._portfolio_repo = portfolio_repo
         self._position_repo = position_repo
         self._operation_repo = operation_repo
+        self._lot_repo = lot_repo
         self._assets = asset_service
         self._ledger = ledger
 
@@ -338,6 +347,22 @@ class OperationService:
             self._operation_repo.delete(operation)
             self._rebuild(portfolio_id, owner_id, deleted_date)
 
+    def rebuild_all(self) -> int:
+        """Rebuild the derived state (cash, positions, FIFO lots) of every portfolio
+        from its operations, one transaction each; returns how many. For a portfolio
+        stored before the lots existed, and idempotent. Raises nothing for a portfolio
+        whose history the ledger now rejects: it is skipped (and not counted)."""
+        rebuilt = 0
+        for portfolio_id, owner_id in self._portfolio_repo.list_ids():
+            try:
+                with self._operation_repo.transaction():
+                    self._portfolio_repo.lock_owned(portfolio_id, owner_id)
+                    self._rebuild(portfolio_id, owner_id)
+            except OperationRejectedError:
+                continue
+            rebuilt += 1
+        return rebuilt
+
     # --- Helpers ---
 
     def _resolve_asset_id(
@@ -425,11 +450,56 @@ class OperationService:
                     average_fx_rate=position.average_fx_rate,
                     total_fees=position.total_fees,
                     total_dividends=position.total_dividends,
+                    cost_basis=position.cost_basis,
+                    cost_basis_in_portfolio=position.cost_basis_in_portfolio,
                 )
                 continue
+            row.cost_basis = position.cost_basis
+            row.cost_basis_in_portfolio = position.cost_basis_in_portfolio
             row.quantity = position.quantity
             row.average_buy_price = position.average_buy_price
             row.average_fx_rate = position.average_fx_rate
             row.total_fees = position.total_fees
             row.total_dividends = position.total_dividends
             self._position_repo.update(row)
+        self._store_lots(portfolio.id, state)
+
+    def _store_lots(self, portfolio_id: int, state: LedgerState) -> None:
+        """Rewrite the portfolio's lots and their consumptions from `state` (they
+        are derived, rebuilt with the rest on every write; ADR-0002)."""
+        self._lot_repo.clear(portfolio_id)
+        lots = [
+            *(lot for position in state.positions for lot in position.lots),
+            *state.closed_lots,
+        ]
+        rows = {
+            lot.open_operation_id: Lot(
+                portfolio_id=portfolio_id,
+                asset_id=lot.asset_id,
+                open_operation_id=lot.open_operation_id,
+                quantity_open=lot.quantity_open,
+                quantity_remaining=lot.quantity_remaining,
+                unit_cost=lot.unit_cost,
+                fx_rate=lot.fx_rate,
+            )
+            for lot in lots
+            if lot.open_operation_id is not None
+        }
+        self._lot_repo.add_lots(list(rows.values()))
+        self._lot_repo.add_consumptions(
+            [
+                LotConsumption(
+                    portfolio_id=portfolio_id,
+                    lot_id=rows[c.open_operation_id].id,
+                    close_operation_id=c.close_operation_id,
+                    asset_id=c.asset_id,
+                    quantity=c.quantity,
+                    cost=c.cost,
+                    cost_in_portfolio=c.cost_in_portfolio,
+                    proceeds=c.proceeds,
+                    proceeds_in_portfolio=c.proceeds_in_portfolio,
+                )
+                for c in state.consumptions
+                if c.open_operation_id in rows and c.close_operation_id is not None
+            ]
+        )

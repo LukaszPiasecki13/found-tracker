@@ -252,6 +252,7 @@ def test_list_returns_valued_summaries_as_numbers(services: Services) -> None:
         "total_return_pct": 103.35,
         "return_method": "daily_pp_v1",
         "total_fees": 1.5,
+        "realized_pnl": 0.0,
         "rate_missing": False,
     }
 

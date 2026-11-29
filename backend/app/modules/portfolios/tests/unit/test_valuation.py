@@ -306,3 +306,50 @@ def test_a_rate_with_many_digits_stays_exact_in_the_domain() -> None:
 
     assert position.market_value == D("300") * rate
     assert str(position.market_value) == "69.44444444444444444444444445"
+
+
+def test_the_cost_comes_from_the_lots_not_from_the_average() -> None:
+    # 5 shares left after a FIFO sale: the cost of the lot is 602.50, the moving
+    # average (110.50) would say 552.50 (business ADR-0002).
+    holding = _holding("5", "110.5", "130")
+    holding.cost_basis = D("602.5")
+    holding.cost_basis_in_portfolio = D("602.5")
+
+    position = PortfolioValuator().value(_portfolio(), [holding], {}).positions[0]
+
+    assert position.cost_basis == D("602.5")
+    assert position.unrealized_pnl == D("47.5")  # 650 - 602.5
+    assert position.unrealized_pnl_asset_currency == D("47.5")
+    assert position.return_pct == D("47.5") / D("602.5") * 100
+
+
+def test_price_and_fx_effects_of_lots_bought_at_different_rates_sum_to_the_profit() -> (
+    None
+):
+    # Two lots of 10 at 100 USD: bought at 3.8 and at 4.2 (the sold ones are gone).
+    holding = _holding("10", "100", "110", currency_id=USD, average_fx="4.0")
+    holding.cost_basis = D("1000")
+    holding.cost_basis_in_portfolio = D("4200")  # the remaining lot, bought at 4.2
+
+    position = (
+        PortfolioValuator()
+        .value(_portfolio(), [holding], {(USD, PLN): D("4.0")})
+        .positions[0]
+    )
+
+    assert position.cost_basis_in_portfolio_currency == D("4200")
+    assert position.unrealized_pnl == D("200")  # 4400 - 4200
+    assert position.price_effect == D("400")  # 10 x 10 x 4.0
+    assert position.fx_effect == D("-200")  # 1000 x (4.0 - 4.2)
+    assert position.price_effect + position.fx_effect == position.unrealized_pnl
+
+
+def test_a_row_without_a_stored_cost_is_valued_at_its_average() -> None:
+    holding = _holding("10", "20", "25")
+    holding.cost_basis = None
+    holding.cost_basis_in_portfolio = None
+
+    position = PortfolioValuator().value(_portfolio(), [holding], {}).positions[0]
+
+    assert position.cost_basis == D("200")
+    assert position.unrealized_pnl == D("50")

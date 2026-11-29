@@ -402,10 +402,6 @@ test.describe('sell', () => {
   // remaining shares is the cost of the newest lot. The current ledger uses the weighted average
   // (docs/technical/backend/05_portfolios_module.md, "Sprzedaż"), which gives 150 per share here.
   test('cost basis left after a partial sell follows FIFO lots (ADR-0002)', async ({ api }) => {
-    test.fail(
-      true,
-      'Known gap: FIFO lots (business ADR-0002) are not implemented; the cost basis is the moving average (docs/technical/backend/05_portfolios_module.md says so).'
-    );
     const pocket = await api.createPortfolio(uniqueName('Fifo'), 'PLN');
     const cdr = await api.asset('CDR.WA');
     await api.operation(pocket.id, {

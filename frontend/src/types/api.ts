@@ -106,6 +106,8 @@ export interface Pocket {
   total_value?: number | null;
   total_fees?: number;
   total_profit_loss?: number | null;
+  // Profit already made on sold shares (FIFO lots, business ADR-0002), in the portfolio currency.
+  realized_pnl?: number;
   // Cumulative time-weighted return (%) since the first operation; null when it cannot be told.
   total_return_pct?: number | null;
   return_method?: string | null;
