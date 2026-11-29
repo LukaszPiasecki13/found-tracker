@@ -1,6 +1,6 @@
 """Run the API with deterministic market data for the end-to-end suite.
 
-    python -m e2e.stub_server --port 8001
+    python -m stub.server --port 8001
 
 Replaces the market-data adapters the way the integration tests do (the builders
 in `assets.wiring` are looked up at call time), then serves `app.main:app`.
@@ -24,7 +24,7 @@ from app.modules.assets import entrypoints as assets_entrypoints
 from app.modules.assets import wiring as assets_wiring
 from app.modules.assets.exceptions import CurrencyAlreadyExistsError
 from app.modules.assets.schemas.currencies import CurrencyCreateRequest
-from e2e.stub_market_data import StubBondDataProvider, StubMarketDataProvider
+from stub.market_data import StubBondDataProvider, StubMarketDataProvider
 
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 

@@ -1,6 +1,5 @@
 {
   "compilerOptions": {
-    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.e2e.tsbuildinfo",
     "target": "ES2023",
     "lib": ["ES2023", "DOM"],
     "module": "ESNext",
@@ -18,5 +17,5 @@
     "noImplicitOverride": true,
     "exactOptionalPropertyTypes": true
   },
-  "include": ["e2e", "playwright.config.ts"]
+  "include": ["specs", "playwright.config.ts"]
 }

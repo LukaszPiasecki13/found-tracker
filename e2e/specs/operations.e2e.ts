@@ -1,6 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { pocketPath } from '../src/lib/routes';
-import { type Api, daysAgo, expect, test, uniqueName } from './fixtures';
+import { type Api, daysAgo, expect, pocketPath, test, uniqueName } from './fixtures';
 
 // Operations (Operacje) through the UI: cash operations, buys, sells, the operations lists,
 // edit and delete, and the error paths. Expected numbers are computed by hand from the

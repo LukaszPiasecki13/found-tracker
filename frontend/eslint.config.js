@@ -7,7 +7,7 @@ import testingLibrary from 'eslint-plugin-testing-library'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
-  globalIgnores(['dist', 'coverage', 'e2e-report', 'e2e-results']),
+  globalIgnores(['dist', 'coverage']),
   {
     files: ['**/*.{ts,tsx}'],
     extends: [
@@ -28,14 +28,6 @@ export default defineConfig([
   {
     ...testingLibrary.configs['flat/react'],
     files: ['src/**/*.test.{ts,tsx}'],
-  },
-  {
-    // Playwright suite: runs in Node, and its fixtures call `use()`, which is not a React hook.
-    files: ['e2e/**/*.ts', 'playwright.config.ts'],
-    languageOptions: { globals: globals.node },
-    rules: {
-      'react-hooks/rules-of-hooks': 'off',
-    },
   },
   {
     // Test helpers export render functions next to components; fast refresh does not apply.
