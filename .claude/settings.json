@@ -5,6 +5,7 @@
       "PowerShell(*)",
       "Edit(./**)",
       "Write(./**)",
+      "WebSearch",
       "Bash(pytest*)",
       "Bash(ruff check*)",
       "Bash(ruff format*)",
@@ -40,7 +41,31 @@
       "PowerShell(git diff:*)",
       "PowerShell(git log:*)",
       "PowerShell(git branch:*)",
-      "PowerShell(git show:*)"
+      "PowerShell(git show:*)",
+      "Bash(git add*)",
+      "PowerShell(git add*)",
+      "Bash(git commit*)",
+      "PowerShell(git commit*)",
+      "Bash(git push*)",
+      "PowerShell(git push*)",
+      "Bash(git merge*)",
+      "PowerShell(git merge*)",
+      "Bash(git checkout*)",
+      "PowerShell(git checkout*)",
+      "Bash(git switch*)",
+      "PowerShell(git switch*)",
+      "Bash(git stash*)",
+      "PowerShell(git stash*)",
+      "Bash(git worktree*)",
+      "PowerShell(git worktree*)",
+      "Bash(git fetch*)",
+      "PowerShell(git fetch*)",
+      "Bash(git pull*)",
+      "PowerShell(git pull*)",
+      "Bash(git cherry-pick*)",
+      "PowerShell(git cherry-pick*)",
+      "Bash(git revert*)",
+      "PowerShell(git revert*)"
     ],
     "deny": [
       "Bash(rm -rf *)",
@@ -128,25 +153,16 @@
       "Write(./.claude/settings.local.json)"
     ],
     "ask": [
-      "Bash(git add*)",
-      "Bash(git commit*)",
-      "Bash(git push*)",
       "Bash(git reset*)",
-      "Bash(git checkout*)",
       "Bash(git clean*)",
-      "Bash(git merge*)",
       "Bash(git rebase*)",
-      "Bash(git stash*)",
-      "Bash(git revert*)",
       "Bash(git rm*)",
       "Bash(git apply*)",
       "Bash(git am*)",
-      "Bash(git cherry-pick*)",
       "Bash(git filter-branch*)",
       "Bash(git gc*)",
       "Bash(git prune*)",
       "Bash(git submodule*)",
-      "Bash(git worktree*)",
       "Bash(git update-ref*)",
       "Bash(git config*)",
       "Bash(git remote*)",
@@ -157,8 +173,6 @@
       "Bash(git branch -M*)",
       "Bash(git branch --delete*)",
       "Bash(git branch --move*)",
-      "Bash(git pull*)",
-      "Bash(git fetch*)",
       "Bash(git clone*)",
       "Bash(git init*)",
       "Bash(git bisect*)",
@@ -168,25 +182,16 @@
       "Bash(git format-patch*)",
       "Bash(git checkout-index*)",
       "Bash(git bundle*)",
-      "PowerShell(git add*)",
-      "PowerShell(git commit*)",
-      "PowerShell(git push*)",
       "PowerShell(git reset*)",
-      "PowerShell(git checkout*)",
       "PowerShell(git clean*)",
-      "PowerShell(git merge*)",
       "PowerShell(git rebase*)",
-      "PowerShell(git stash*)",
-      "PowerShell(git revert*)",
       "PowerShell(git rm*)",
       "PowerShell(git apply*)",
       "PowerShell(git am*)",
-      "PowerShell(git cherry-pick*)",
       "PowerShell(git filter-branch*)",
       "PowerShell(git gc*)",
       "PowerShell(git prune*)",
       "PowerShell(git submodule*)",
-      "PowerShell(git worktree*)",
       "PowerShell(git update-ref*)",
       "PowerShell(git config*)",
       "PowerShell(git remote*)",
@@ -197,8 +202,6 @@
       "PowerShell(git branch -M*)",
       "PowerShell(git branch --delete*)",
       "PowerShell(git branch --move*)",
-      "PowerShell(git pull*)",
-      "PowerShell(git fetch*)",
       "PowerShell(git clone*)",
       "PowerShell(git init*)",
       "PowerShell(git bisect*)",
@@ -207,7 +210,21 @@
       "PowerShell(git archive*)",
       "PowerShell(git format-patch*)",
       "PowerShell(git checkout-index*)",
-      "PowerShell(git bundle*)"
+      "PowerShell(git bundle*)",
+      "Bash(git checkout -- *)",
+      "Bash(git checkout .*)",
+      "Bash(git checkout -f*)",
+      "Bash(git checkout --force*)",
+      "Bash(git switch -f*)",
+      "Bash(git switch --force*)",
+      "Bash(git switch --discard-changes*)",
+      "PowerShell(git checkout -- *)",
+      "PowerShell(git checkout .*)",
+      "PowerShell(git checkout -f*)",
+      "PowerShell(git checkout --force*)",
+      "PowerShell(git switch -f*)",
+      "PowerShell(git switch --force*)",
+      "PowerShell(git switch --discard-changes*)"
     ],
     "defaultMode": "auto"
   },
@@ -222,10 +239,28 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "matcher": "Bash|PowerShell|Edit|Write|NotebookEdit|mcp__github__merge_pull_request|mcp__github__push_files|mcp__github__create_or_update_file|mcp__github__delete_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 .claude/protect_main.py 2>/dev/null || python .claude/protect_main.py",
+            "timeout": 10
+          }
+        ]
       }
     ]
   },
   "enabledPlugins": {
     "ai-tools@ai-tools": true
+  },
+  "extraKnownMarketplaces": {
+    "ai-tools": {
+      "source": {
+        "source": "github",
+        "repo": "lukaszpiasecki13/ai-tools"
+      }
+    }
   }
 }
