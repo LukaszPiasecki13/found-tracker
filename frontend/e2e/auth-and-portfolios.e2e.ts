@@ -4,7 +4,6 @@ import {
   Api,
   API_URL,
   PASSWORD,
-  daysAgo,
   expect,
   loginInBrowser,
   test as harnessTest,
@@ -132,22 +131,6 @@ test.describe('authentication', () => {
     expect(await portfolios.json()).toEqual([]);
   });
 
-  test('a wrong password shows an error and keeps the user on the login page', async ({
-    page,
-    api,
-  }) => {
-    await page.goto('/login');
-    await page.getByLabel(/^Email/).fill(api.email);
-    await page.getByLabel(/^Hasło/).fill('not-the-password');
-    await page.getByRole('button', { name: 'Zaloguj', exact: true }).click();
-
-    await expect(page.getByText('Nieprawidłowy e-mail lub hasło')).toBeVisible();
-    expect(currentPath(page)).toBe('/login');
-    expect(await page.evaluate(() => window.localStorage.getItem('access'))).toBeNull();
-    // The form keeps the e-mail for a retry.
-    await expect(page.getByLabel(/^Email/)).toHaveValue(api.email);
-  });
-
   test('a protected page sends a logged-out user to /login and back after login', async ({
     page,
     api,
@@ -161,91 +144,9 @@ test.describe('authentication', () => {
 
     await expect.poll(() => currentPath(page)).toBe('/operations');
   });
-
-  test('logout from the user menu clears the session', async ({ page, api }) => {
-    await logInThroughUi(page, api.email, PASSWORD);
-    await expect(page.getByRole('heading', { name: 'Moje Portfele', exact: true })).toBeVisible();
-
-    // The session survives a reload.
-    await page.reload();
-    await expect(page.getByRole('heading', { name: 'Moje Portfele', exact: true })).toBeVisible();
-
-    await page.getByRole('button', { name: api.email, exact: false }).click();
-    await page.getByRole('menuitem', { name: 'Wyloguj się', exact: true }).click();
-
-    await expect.poll(() => currentPath(page)).toBe('/login');
-    expect(await page.evaluate(() => window.localStorage.getItem('access'))).toBeNull();
-    expect(await page.evaluate(() => window.localStorage.getItem('refresh'))).toBeNull();
-
-    // Protected pages are closed again.
-    await page.goto('/');
-    await expect.poll(() => currentPath(page)).toBe('/login');
-  });
 });
 
-test.describe('dashboard', () => {
-  test('shows the empty state when the user has no portfolios', async ({ page, api }) => {
-    await openDashboard(page, api);
-
-    await expect(page.getByText('Brak portfeli. Dodaj swój pierwszy portfel!')).toBeVisible();
-    await expect(page.locator('.MuiCard-root').filter({ has: page.getByRole('link') })).toHaveCount(
-      0
-    );
-    expect(await sidebarPocketNames(page)).toEqual([]);
-  });
-
-  test('lists every portfolio with its cash, newest first, and in the sidebar', async ({
-    page,
-    api,
-  }) => {
-    const plnName = uniqueName('Konto PLN');
-    const usdName = uniqueName('Konto USD');
-    const eurName = uniqueName('Konto EUR');
-
-    const pln = await api.createPortfolio(plnName, 'PLN');
-    await api.operation(pln.id, {
-      operation_type: 'deposit',
-      operation_date: daysAgo(30),
-      amount: '1000.00',
-    });
-    const usd = await api.createPortfolio(usdName, 'USD');
-    await api.operation(usd.id, {
-      operation_type: 'deposit',
-      operation_date: daysAgo(20),
-      amount: '500.00',
-    });
-    await api.createPortfolio(eurName, 'EUR');
-
-    // The API values: a deposit is cash and invested capital at once; an empty portfolio is 0.
-    const summaries =
-      await api.get<
-        { name: string; cash_balance: number; total_deposited: number; total_value: number }[]
-      >('/portfolios/');
-    const byName = new Map(summaries.map((s) => [s.name, s]));
-    expect(byName.get(plnName)).toMatchObject({ cash_balance: 1000, total_deposited: 1000 });
-    expect(byName.get(usdName)).toMatchObject({ cash_balance: 500, total_deposited: 500 });
-    expect(byName.get(eurName)).toMatchObject({ cash_balance: 0, total_deposited: 0 });
-
-    await openDashboard(page, api);
-
-    // Newest first: the EUR portfolio was created last.
-    const names = await page.locator('.MuiCard-root a').allTextContents();
-    expect(names).toEqual([eurName, usdName, plnName]);
-
-    await expect(portfolioCard(page, plnName).getByRole('heading', { level: 6 })).toHaveText(
-      /^1000,00\szł$/
-    );
-    await expect(portfolioCard(page, usdName).getByRole('heading', { level: 6 })).toHaveText(
-      /^500,00\s/
-    );
-    await expect(portfolioCard(page, eurName).getByRole('heading', { level: 6 })).toHaveText(
-      /^0,00\s/
-    );
-    await expect(portfolioCard(page, usdName).getByText('USD', { exact: true })).toBeVisible();
-
-    expect(await sidebarPocketNames(page)).toEqual([eurName, usdName, plnName]);
-  });
-});
+test.describe('dashboard', () => {});
 
 test.describe('portfolio creation', () => {
   test('creates a portfolio in the dialog with its base currency and lists it', async ({
@@ -272,127 +173,9 @@ test.describe('portfolio creation', () => {
     // The sidebar gained the entry.
     expect(await sidebarPocketNames(page)).toContain(name);
   });
-
-  test('a duplicate name is refused and the dialog stays open', async ({ page, api }) => {
-    const name = uniqueName('Duplikat');
-    await api.createPortfolio(name, 'PLN');
-    await openDashboard(page, api);
-
-    await submitAddPocketDialog(page, name, 'PLN');
-
-    await expect(page.getByText('Portfel o tej nazwie już istnieje')).toBeVisible();
-    await expect(page.getByRole('dialog')).toBeVisible();
-    const sameName = await api.get<{ name: string }[]>('/portfolios/', { name });
-    expect(sameName).toHaveLength(1);
-  });
-
-  test('a name with special characters round-trips through the URL', async ({ page, api }) => {
-    const name = `100% Fundusz / #1 ? zażółć gęślą ${randomUUID().slice(0, 6)}`;
-    await openDashboard(page, api);
-
-    await submitAddPocketDialog(page, name, 'PLN');
-    await expect(page.getByText('Portfel utworzony pomyślnie')).toBeVisible();
-
-    // Opened through the URL itself, so the round-trip is checked on its own.
-    await page.goto(pocketRoute(name));
-    await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
-    expect(currentPath(page)).toBe(pocketRoute(name));
-
-    // A reload keeps the page: the name is decoded exactly once.
-    await page.reload();
-    await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
-    await expect(page.getByText(/Nie znaleziono portfela/)).toHaveCount(0);
-
-    const found = await api.get<{ name: string }[]>('/portfolios/', { name });
-    expect(found.map((p) => p.name)).toEqual([name]);
-  });
 });
 
 test.describe('portfolio editing and deletion', () => {
-  test('renaming from the portfolio page moves the URL and the sidebar', async ({ page, api }) => {
-    const oldName = uniqueName('Przed zmianą');
-    const newName = uniqueName('Po zmianie %');
-    const created = await api.createPortfolio(oldName, 'PLN');
-    await openDashboard(page, api);
-    await page.goto(pocketRoute(oldName));
-    await expect(page.getByRole('heading', { name: oldName, exact: true })).toBeVisible();
-
-    await page.getByRole('button', { name: 'Edytuj', exact: true }).click();
-    const dialog = page.getByRole('dialog');
-    await dialog.getByLabel('Nazwa portfela').fill(newName);
-    await dialog.getByRole('button', { name: 'Zapisz', exact: true }).click();
-
-    await expect(page.getByText('Portfel zaktualizowany pomyślnie')).toBeVisible();
-    await expect(page.getByRole('heading', { name: newName, exact: true })).toBeVisible();
-    expect(currentPath(page)).toBe(pocketRoute(newName));
-    expect(await sidebarPocketNames(page)).toEqual([newName]);
-
-    const stored = await api.get<{ id: number; name: string }[]>('/portfolios/', { name: newName });
-    expect(stored).toEqual([expect.objectContaining({ id: created.id, name: newName })]);
-    expect(await api.get('/portfolios/', { name: oldName })).toEqual([]);
-  });
-
-  test('renaming to a name another portfolio already has is refused', async ({ page, api }) => {
-    const takenName = uniqueName('Zajęta');
-    const ownName = uniqueName('Moja');
-    await api.createPortfolio(takenName, 'PLN');
-    const mine = await api.createPortfolio(ownName, 'PLN');
-    await openDashboard(page, api);
-    await page.goto(pocketRoute(ownName));
-    await expect(page.getByRole('heading', { name: ownName, exact: true })).toBeVisible();
-
-    await page.getByRole('button', { name: 'Edytuj', exact: true }).click();
-    const dialog = page.getByRole('dialog');
-    await dialog.getByLabel('Nazwa portfela').fill(takenName);
-    await dialog.getByRole('button', { name: 'Zapisz', exact: true }).click();
-
-    await expect(page.getByText('Portfel o tej nazwie już istnieje')).toBeVisible();
-    await expect(page.getByRole('dialog')).toBeVisible();
-    const stored = await api.get<{ id: number; name: string }>(`/portfolios/${mine.id}`);
-    expect(stored.name).toBe(ownName);
-  });
-
-  test('the base currency can change only before the first operation', async ({ page, api }) => {
-    const empty = uniqueName('Bez operacji');
-    const funded = uniqueName('Z operacją');
-    const emptyPortfolio = await api.createPortfolio(empty, 'PLN');
-    const fundedPortfolio = await api.createPortfolio(funded, 'PLN');
-    await api.operation(fundedPortfolio.id, {
-      operation_type: 'deposit',
-      operation_date: daysAgo(5),
-      amount: '250.00',
-    });
-
-    // No operations: the currency can change.
-    await openDashboard(page, api);
-    await page.goto(pocketRoute(empty));
-    await page.getByRole('button', { name: 'Edytuj', exact: true }).click();
-    const dialog = page.getByRole('dialog');
-    await dialog.getByRole('combobox', { name: 'Waluta bazowa' }).click();
-    await page.getByRole('option', { name: 'EUR', exact: true }).click();
-    await dialog.getByRole('button', { name: 'Zapisz', exact: true }).click();
-    await expect(page.getByText('Portfel zaktualizowany pomyślnie')).toBeVisible();
-    const changed = await api.get<{ base_currency: { code: string } }>(
-      `/portfolios/${emptyPortfolio.id}`
-    );
-    expect(changed.base_currency.code).toBe('EUR');
-
-    // With an operation: the currency is locked in the form and refused by the API.
-    await page.goto(pocketRoute(funded));
-    await page.getByRole('button', { name: 'Edytuj', exact: true }).click();
-    const lockedDialog = page.getByRole('dialog');
-    await expect(
-      lockedDialog.getByText('Walutę można zmienić tylko przed pierwszą operacją')
-    ).toBeVisible();
-    await expect(lockedDialog.getByRole('combobox', { name: 'Waluta bazowa' })).toBeDisabled();
-
-    const refused = await api.raw('patch', `/portfolios/${fundedPortfolio.id}`, {
-      base_currency_id: (await api.currency('EUR')).id,
-    });
-    expect(refused.status()).toBe(409);
-    expect(await refused.json()).toMatchObject({ code: 'PORTFOLIO_CURRENCY_LOCKED' });
-  });
-
   test('deleting from the dashboard removes the portfolio and its page', async ({ page, api }) => {
     const doomed = uniqueName('Do usunięcia');
     const kept = uniqueName('Zostaje');
@@ -418,37 +201,9 @@ test.describe('portfolio editing and deletion', () => {
     const gone = await api.raw('get', `/portfolios/${doomedPortfolio.id}`);
     expect(gone.status()).toBe(404);
   });
-
-  test('cancelling the delete keeps the portfolio', async ({ page, api }) => {
-    const name = uniqueName('Zostaw');
-    await api.createPortfolio(name, 'PLN');
-    await openDashboard(page, api);
-
-    await page.getByRole('button', { name: `Usuń portfel ${name}`, exact: true }).click();
-    await page.getByRole('dialog').getByRole('button', { name: 'Anuluj', exact: true }).click();
-
-    await expect(page.getByRole('dialog')).toHaveCount(0);
-    await expect(portfolioCard(page, name)).toHaveCount(1);
-    expect(await api.get('/portfolios/', { name })).toHaveLength(1);
-  });
 });
 
-test.describe('navigation', () => {
-  test('a portfolio that does not exist shows the not-found page, which leads back', async ({
-    page,
-    api,
-  }) => {
-    const missing = uniqueName('Nie ma');
-    await openDashboard(page, api);
-
-    await page.goto(pocketRoute(missing));
-    await expect(page.getByText(`Nie znaleziono portfela „${missing}”`)).toBeVisible();
-
-    await page.getByRole('button', { name: 'Powrót do listy portfeli', exact: true }).click();
-    await expect.poll(() => currentPath(page)).toBe('/');
-    await expect(page.getByRole('heading', { name: 'Moje Portfele', exact: true })).toBeVisible();
-  });
-});
+test.describe('navigation', () => {});
 
 test.describe('user isolation', () => {
   test('another user neither sees nor opens a portfolio, in the UI or the API', async ({

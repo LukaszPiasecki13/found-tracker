@@ -40,6 +40,21 @@ default 5174) and fails if the ports are taken, so it never attaches to your own
 - Set data up through `api`, drive and assert the UI, and compute expected numbers from the
   stub formulas.
 
+## What the suite covers
+
+Kept small on purpose, so a UI redesign does not break it:
+
+- **API tests** (most of the suite) check values and contracts that come from the ADRs:
+  metrics, FIFO, TWR, vectors, benchmarks, currency split, validation codes. They change only
+  when a business rule changes.
+- **A few UI tests per area** (login, creating a portfolio, one deposit/buy/sell/delete flow,
+  import preview/confirm/revert, charts and comparison rendering) cover the wiring between page
+  and API. Add a UI test only for a path that has no other protection; prefer an API test
+  or a Vitest component test.
+
+The suite is not part of CI; run it before a release or after touching portfolios, charts or
+comparison.
+
 ## Known gaps
 
 Tests that describe a feature the ADRs promise but the app lacks, or an open finding, call

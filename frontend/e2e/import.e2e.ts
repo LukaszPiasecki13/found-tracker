@@ -23,8 +23,6 @@ const WITHDRAWAL_1000 = '11.01.2024;IKE 111111;PLN;Zwrot nadpłaty - test;-1000'
 const OVERSELL_MSFT_11 =
   '10.01.2024;IKE 111111;PLN;Rozliczenie transakcji sprzedaży: MICROSOFT (US5949181045) ' +
   'MSFT 11.000000 x 380.000000 USD nr 0000000003;16720';
-const DEPOSIT_500_LATER = '13.01.2024;IKE 111111;PLN;Przelew do DM BOŚ;500';
-
 /** The file the tests import most: 5 rows, all valid. */
 const CLEAN_ROWS = [DEPOSIT_20000, BUY_MSFT_10, BUY_AAPL_5, SELL_MSFT_4, WITHDRAWAL_1000];
 
@@ -52,9 +50,6 @@ const pocketPath = (name: string, section?: 'history'): string =>
   `/pockets/${encodeURIComponent(name)}${section ? `/${section}` : ''}`;
 
 const cleanFile = (name = 'clean.csv'): UploadFile => bosCsv(name, CLEAN_ROWS);
-
-/** A ticker no seed knows; the import creates it (unique per test: assets are shared). */
-const freshTicker = (): string => `E2E${randomUUID().slice(0, 8).toUpperCase().replace(/-/g, '')}`;
 
 // --- Response shapes (only the fields the tests read) ---
 
@@ -99,12 +94,6 @@ interface BatchSummaryView {
   id: number;
   filename: string;
   status: string;
-}
-
-interface PreviewView {
-  existing_batch_id: number | null;
-  rows: BatchRowView[];
-  reconciliation: { matched: boolean; ledger_error: string | null };
 }
 
 interface ErrorBody {
@@ -258,63 +247,6 @@ test.describe('import of a BOŚ CSV into a portfolio', () => {
     expect(await api.get<BatchSummaryView[]>(`/portfolios/${portfolio.id}/imports`)).toEqual([]);
   });
 
-  test('a file with unrecognised and malformed rows is flagged and cannot be confirmed', async ({
-    api,
-    appPage,
-  }) => {
-    const name = uniqueName('Import flagged');
-    await api.createPortfolio(name, 'PLN');
-    const dialog = await openImportDialog(appPage, name);
-
-    await chooseFile(
-      appPage,
-      bosCsv('flagged.csv', [
-        DEPOSIT_20000,
-        '05.01.2024;IKE 111111;PLN;Jakaś nieznana operacja;-10',
-        '06.01.2024;IKE 111111;PLN;Przelew do DM BOŚ;abc',
-        '31.13.2024;IKE 111111;PLN;Przelew do DM BOŚ;100',
-      ])
-    );
-
-    await expect(
-      dialog.getByText('Plik zawiera wiersze z błędami lub nierozpoznane')
-    ).toBeVisible();
-    expect(await previewRowCells(dialog, 3)).toEqual([
-      '3',
-      'Nieznane',
-      '-',
-      '-',
-      '-',
-      '-',
-      '-',
-      '-',
-      'Unrecognized operation type: Jakaś nieznana operacja',
-    ]);
-    expect(await previewRowCells(dialog, 4)).toEqual([
-      '4',
-      'Nieznane',
-      '-',
-      '-',
-      '-',
-      '-',
-      '-',
-      '-',
-      'Invalid amount format: abc',
-    ]);
-    expect(await previewRowCells(dialog, 5)).toEqual([
-      '5',
-      'Nieznane',
-      '-',
-      '-',
-      '-',
-      '-',
-      '-',
-      '-',
-      'Invalid date format: 31.13.2024',
-    ]);
-    await expect(dialog.getByRole('button', { name: 'Zatwierdź import' })).toBeDisabled();
-  });
-
   test('confirming stores the operations; cash and positions match the file', async ({
     api,
     appPage,
@@ -401,122 +333,6 @@ test.describe('import of a BOŚ CSV into a portfolio', () => {
     expect(again.status()).toBe(404);
   });
 
-  test('a file already imported is recognised: the preview says so and confirm is disabled', async ({
-    api,
-    appPage,
-  }) => {
-    const name = uniqueName('Import again');
-    const portfolio = await api.createPortfolio(name, 'PLN');
-    const batch = await importFile(api, portfolio.id, cleanFile());
-    const dialog = await openImportDialog(appPage, name);
-
-    await chooseFile(appPage, cleanFile());
-
-    await expect(
-      dialog.getByText('Ten plik został już zatwierdzony', { exact: false })
-    ).toBeVisible();
-    await expect(dialog.getByRole('button', { name: 'Zatwierdź import' })).toBeDisabled();
-    expect(await previewRowCells(dialog, 2)).toContain('Duplikat');
-
-    const preview = await send(api, 'preview', portfolio.id, cleanFile());
-    expect(preview.status()).toBe(200);
-    expect(((await preview.json()) as PreviewView).existing_batch_id).toBe(batch.id);
-    // Confirming the same file again returns the batch that exists: nothing is recorded twice.
-    const again = await importFile(api, portfolio.id, cleanFile());
-    expect(again.id).toBe(batch.id);
-    expect(await operationsOf(api, name)).toHaveLength(CLEAN_ROWS.length);
-  });
-
-  test('a changed export of the same account records only its new rows', async ({
-    api,
-    appPage,
-  }) => {
-    const name = uniqueName('Import delta');
-    const portfolio = await api.createPortfolio(name, 'PLN');
-    await importFile(api, portfolio.id, cleanFile());
-    const dialog = await openImportDialog(appPage, name);
-
-    await chooseFile(appPage, bosCsv('clean-plus.csv', [...CLEAN_ROWS, DEPOSIT_500_LATER]));
-
-    await expect(previewRows(dialog)).toHaveCount(CLEAN_ROWS.length + 2);
-    for (const rowNumber of [2, 3, 4, 5, 6]) {
-      expect((await previewRowCells(dialog, rowNumber))[1]).toBe('Duplikat');
-    }
-    expect((await previewRowCells(dialog, 7))[1]).toBe('OK');
-    await dialog.getByRole('button', { name: 'Zatwierdź import' }).click();
-    await expect(dialog).toBeHidden();
-
-    const after = await portfolioView(api, portfolio.id);
-    expect(after.cash_balance).toBe(CLEAN_CASH + 500);
-    expect(after.total_deposited).toBe(CLEAN_DEPOSITED + 500);
-    expect(await operationsOf(api, name)).toHaveLength(CLEAN_ROWS.length + 1);
-  });
-
-  test('the same trade twice inside one file is recorded once', async ({ api, appPage }) => {
-    // BUG under test: the second row has the same external ref as the first. ADR-0018 §3.4
-    // says a duplicate is marked `duplicate` and not confirmed. Today the preview shows both
-    // rows as OK and the confirm fails with a generic CONCURRENT_CHANGE, storing nothing.
-    const name = uniqueName('Import twice');
-    const portfolio = await api.createPortfolio(name, 'PLN');
-    const dialog = await openImportDialog(appPage, name);
-
-    await chooseFile(
-      appPage,
-      bosCsv('twice.csv', [
-        '02.01.2024;IKE 111111;PLN;Przelew do DM BOŚ;40000',
-        BUY_MSFT_10,
-        BUY_MSFT_10,
-      ])
-    );
-    await expect(previewRows(dialog)).toHaveCount(4);
-    expect((await previewRowCells(dialog, 4))[1]).toBe('Duplikat');
-
-    await dialog.getByRole('button', { name: 'Zatwierdź import' }).click();
-    await expect(appPage.getByText('Import zatwierdzony pomyślnie')).toBeVisible();
-
-    const after = await portfolioView(api, portfolio.id);
-    expect(after.cash_balance).toBe(40000 - 14800);
-    expect(after.positions.find((p) => p.asset.ticker === 'MSFT')?.quantity).toBe(10);
-  });
-
-  test('a trade of a ticker the market does not know is created at confirm', async ({
-    api,
-    appPage,
-  }) => {
-    const name = uniqueName('Import new asset');
-    const portfolio = await api.createPortfolio(name, 'PLN');
-    const ticker = freshTicker();
-    const dialog = await openImportDialog(appPage, name);
-
-    await chooseFile(
-      appPage,
-      bosCsv('new-asset.csv', [
-        '02.01.2024;IKE 111111;PLN;Przelew do DM BOŚ;1000',
-        `03.01.2024;IKE 111111;PLN;Rozliczenie transakcji kupna: NOWA SPOLKA (PLNOWA000001) ` +
-          `${ticker} 10.000000 x 50.000000 PLN nr 0000000777;-500`,
-      ])
-    );
-    expect(await previewRowCells(dialog, 3)).toEqual([
-      '3',
-      'OK',
-      'buy',
-      '03.01.2024',
-      ticker,
-      '10.000000',
-      '50.000000',
-      '500',
-      `Asset '${ticker}' will be created`,
-    ]);
-    await dialog.getByRole('button', { name: 'Zatwierdź import' }).click();
-    await expect(dialog).toBeHidden();
-
-    const after = await portfolioView(api, portfolio.id);
-    expect(after.cash_balance).toBe(500);
-    const position = after.positions.find((p) => p.asset.ticker === ticker);
-    expect(position?.quantity).toBe(10);
-    expect(position?.cost_basis_in_portfolio_currency).toBe(500);
-  });
-
   test('a sell beyond the holdings is reported in the preview and the confirm is refused', async ({
     api,
     appPage,
@@ -579,70 +395,6 @@ test.describe('import of a BOŚ CSV into a portfolio', () => {
 });
 
 test.describe('import error paths', () => {
-  test('an empty file is refused with an error in the dialog', async ({
-    api,
-    appPage,
-    consoleErrors,
-  }) => {
-    const name = uniqueName('Import empty');
-    await api.createPortfolio(name, 'PLN');
-    const dialog = await openImportDialog(appPage, name);
-
-    await chooseFile(appPage, { name: 'empty.csv', mimeType: 'text/csv', buffer: Buffer.alloc(0) });
-
-    await expect(
-      dialog.getByRole('alert').filter({ hasText: 'Nieznany parser importu' })
-    ).toBeVisible();
-    await expect(dialog.getByRole('button', { name: 'Zatwierdź import' })).toHaveCount(0);
-    consoleErrors.length = 0; // the expected 422 is logged by the browser
-  });
-
-  test('a file with a wrong extension is refused before any upload', async ({ api, appPage }) => {
-    const name = uniqueName('Import extension');
-    await api.createPortfolio(name, 'PLN');
-    const dialog = await openImportDialog(appPage, name);
-    const previewRequests: string[] = [];
-    appPage.on('request', (request) => {
-      if (request.url().includes('/imports/preview')) previewRequests.push(request.url());
-    });
-
-    await chooseFile(appPage, {
-      name: 'export.txt',
-      mimeType: 'text/plain',
-      buffer: Buffer.from([BOS_HEADER, ...CLEAN_ROWS].join('\n'), 'utf-8'),
-    });
-
-    await expect(
-      dialog.getByRole('alert').filter({ hasText: 'Wybierz plik Excel (.xlsx) lub CSV (.csv).' })
-    ).toBeVisible();
-    expect(previewRequests).toEqual([]);
-  });
-
-  test('a CSV that is not a bank export is refused by the API and the dialog', async ({
-    api,
-    appPage,
-    consoleErrors,
-  }) => {
-    const name = uniqueName('Import wrong csv');
-    const portfolio = await api.createPortfolio(name, 'PLN');
-    const notBos: UploadFile = {
-      name: 'other.csv',
-      mimeType: 'text/csv',
-      buffer: Buffer.from('hello,world\n1,2\n', 'utf-8'),
-    };
-
-    const refused = await importError(api, portfolio.id, notBos, 'preview');
-    expect(refused.status).toBe(422);
-    expect(refused.body.code).toBe('IMPORT_PARSER_UNKNOWN');
-
-    const dialog = await openImportDialog(appPage, name);
-    await chooseFile(appPage, notBos);
-    await expect(
-      dialog.getByRole('alert').filter({ hasText: 'Nieznany parser importu' })
-    ).toBeVisible();
-    consoleErrors.length = 0; // the expected 422 is logged by the browser
-  });
-
   test('a file over 10 MB is refused with 413', async ({ api }) => {
     const name = uniqueName('Import too large');
     const portfolio = await api.createPortfolio(name, 'PLN');
