@@ -6,11 +6,13 @@ on:
   pull_request:
     paths:
       - backend/**
+      - e2e/stub/**
       - .github/workflows/backend.yml
   push:
     branches: [main]
     paths:
       - backend/**
+      - e2e/stub/**
       - .github/workflows/backend.yml
   workflow_dispatch:
 
@@ -62,6 +64,9 @@ jobs:
 
       - name: Ruff format check
         run: ruff format --check .
+
+      - name: Ruff check (E2E stub server)
+        run: ruff check --config pyproject.toml ../e2e/stub && ruff format --config pyproject.toml --check ../e2e/stub
 
       - name: Type check
         run: mypy app

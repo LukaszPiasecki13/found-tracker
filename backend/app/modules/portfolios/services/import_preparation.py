@@ -79,7 +79,20 @@ class ImportPreparer:
         existing = self._operations.existing_external_refs(
             portfolio_id, [row.external_ref for row in result.rows]
         )
-        rows = [self._classified(row, existing) for row in result.rows]
+        # A source id the file repeats is a duplicate too: only its first row is
+        # recorded (ADR-0018 §3.4), or the unique index on `external_ref` refuses
+        # the whole commit.
+        seen: set[str] = set()
+        rows = []
+        for parsed in result.rows:
+            row = self._classified(parsed, existing)
+            if row.row_status == ImportRowStatus.OK and parsed.external_ref in seen:
+                row.row_status = ImportRowStatus.DUPLICATE.value
+                row.message = "Repeated in this file"
+                row.asset_id = None
+            if row.row_status == ImportRowStatus.OK:
+                seen.add(parsed.external_ref)
+            rows.append(row)
         rows += [
             ImportRow(
                 row_number=issue.row_number,

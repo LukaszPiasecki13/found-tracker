@@ -42,6 +42,13 @@ class Position(Base):
     average_fx_rate: Mapped[Decimal] = mapped_column(
         Numeric(18, 9), nullable=False, default=Decimal("1")
     )
+    # What the open lots still cost (business ADR-0002): in the asset's currency and
+    # in the portfolio's, each lot at its own FX rate. Derived with the lots on every
+    # rebuild; `None` on a row that predates them (valued at the average until then).
+    cost_basis: Mapped[Decimal | None] = mapped_column(Numeric(24, 9), nullable=True)
+    cost_basis_in_portfolio: Mapped[Decimal | None] = mapped_column(
+        Numeric(24, 9), nullable=True
+    )
     total_fees: Mapped[Decimal] = mapped_column(
         Numeric(18, 2), nullable=False, default=Decimal("0")
     )

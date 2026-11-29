@@ -40,6 +40,8 @@ class PositionRepository(SQLRepository):
         average_fx_rate: Decimal,
         total_fees: Decimal,
         total_dividends: Decimal,
+        cost_basis: Decimal | None = None,
+        cost_basis_in_portfolio: Decimal | None = None,
     ) -> Position:
         """Create a position; refreshed so stored (rounded) values and the
         server-side timestamps are loaded."""
@@ -51,6 +53,8 @@ class PositionRepository(SQLRepository):
             average_fx_rate=average_fx_rate,
             total_fees=total_fees,
             total_dividends=total_dividends,
+            cost_basis=cost_basis,
+            cost_basis_in_portfolio=cost_basis_in_portfolio,
         )
         return self.save_new(position)
 

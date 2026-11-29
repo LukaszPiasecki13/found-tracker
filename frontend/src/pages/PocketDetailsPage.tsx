@@ -32,7 +32,7 @@ import EditPocketDialog from '../components/dialogs/EditPocketDialog';
 import PocketNotFound from '../components/PocketNotFound';
 import { usePocketNameParam } from '../hooks/usePocketNameParam';
 import { pocketPath } from '../lib/routes';
-import { formatMoney } from '../utils/formatMoney';
+import { formatMoney, formatPlainPercent } from '../utils/formatMoney';
 
 const PocketDetailsPage: React.FC = () => {
   const pocketName = usePocketNameParam();
@@ -84,6 +84,7 @@ const PocketDetailsPage: React.FC = () => {
   // Time-weighted return since the first operation, computed by the backend; null when it
   // cannot be told (no price history, an asset in another currency, no valuation).
   const totalReturnPct = pocket.total_return_pct == null ? null : Number(pocket.total_return_pct);
+  const realizedPnl = pocket.realized_pnl == null ? 0 : Number(pocket.realized_pnl);
 
   return (
     <Box>
@@ -187,11 +188,14 @@ const PocketDetailsPage: React.FC = () => {
                 <Tooltip title="Zwrot ważony czasem: nie zależy od momentu wpłat i wypłat">
                   <Typography variant="caption" color="text.secondary" display="block">
                     Zwrot (TWR):{' '}
-                    {totalReturnPct !== null
-                      ? `${totalReturnPct.toFixed(2)}%`
-                      : pocket.return_pending
-                        ? 'w obliczaniu…'
-                        : '—'}
+                    {totalReturnPct === null && pocket.return_pending
+                      ? 'w obliczaniu…'
+                      : formatPlainPercent(totalReturnPct)}
+                  </Typography>
+                </Tooltip>
+                <Tooltip title="Zysk ze sprzedanych walorów; koszt liczony metodą FIFO">
+                  <Typography variant="caption" color="text.secondary" display="block">
+                    Zrealizowany: {formatCurrency(realizedPnl)}
                   </Typography>
                 </Tooltip>
               </>

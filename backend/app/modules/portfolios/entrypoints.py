@@ -1,10 +1,16 @@
 """Operations on `portfolios` that run outside an HTTP request (ADR-0002): the
-background rebuild of the daily rows (ADR-0024) and the day's refresh that ends
-with it.
+background rebuild of the daily rows (ADR-0024), the day's refresh that ends with
+it, and the one-off rebuild of the derived state of every portfolio.
 
 A request never waits for the market-data provider: it reads the stored history
 and schedules these as background tasks. Each takes the `SessionScope` to run in
 (default: the real one), so tests and a future CLI driver share the functions.
+
+Run the one-off rebuild once after the migration that added the FIFO lots
+(business ADR-0002): positions stored before it have no cost from lots yet and are
+valued at their average until their portfolio is rebuilt. Idempotent.
+
+    python -m app.modules.portfolios.entrypoints
 """
 
 import logging
@@ -12,7 +18,10 @@ from threading import Lock
 
 from app.core.dependencies import SessionScope, session_scope
 from app.modules.assets import entrypoints as assets_entrypoints
-from app.modules.portfolios.wiring import build_snapshot_service
+from app.modules.portfolios.wiring import (
+    build_operation_service,
+    build_snapshot_service,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -57,3 +66,14 @@ def daily_refresh(scope: SessionScope = session_scope) -> None:
     portfolio - built on the prices that refresh has just stored."""
     assets_entrypoints.daily_refresh(scope)
     refresh_snapshots(None, scope)
+
+
+def rebuild_all_portfolios(scope: SessionScope = session_scope) -> int:
+    """Rebuild cash, positions and FIFO lots of every portfolio from its operations;
+    returns how many were rebuilt."""
+    with scope() as session:
+        return build_operation_service(session).rebuild_all()
+
+
+if __name__ == "__main__":
+    print(f"Rebuilt {rebuild_all_portfolios()} portfolios")

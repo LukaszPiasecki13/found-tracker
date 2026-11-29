@@ -253,6 +253,7 @@ def test_list_returns_valued_summaries_as_numbers(services: Services) -> None:
         "return_method": "daily_pp_v1",
         "return_pending": False,
         "total_fees": 1.5,
+        "realized_pnl": 0.0,
         "rate_missing": False,
     }
 

@@ -31,7 +31,13 @@ import ExpandLessIcon from '@mui/icons-material/ExpandLess';
 import type { Position } from '../types/api';
 import RateMissingChip from './RateMissingChip';
 import PositionDetails from './PositionDetails';
-import { NO_VALUE, formatMoney, formatPercent } from '../utils/formatMoney';
+import {
+  NO_VALUE,
+  formatMoney,
+  formatPercent,
+  formatPlainPercent,
+  formatQuantity,
+} from '../utils/formatMoney';
 
 interface PositionsTableProps {
   positions: Position[];
@@ -102,10 +108,7 @@ const PositionsTable: React.FC<PositionsTableProps> = ({ positions, isLoading, c
       }),
       columnHelper.accessor('quantity', {
         header: 'Ilość',
-        cell: (info) => {
-          const value = Number(info.getValue());
-          return isNaN(value) ? '' : value.toFixed(4);
-        },
+        cell: (info) => formatQuantity(info.getValue()),
       }),
       columnHelper.accessor('average_buy_price', {
         header: 'Śr. cena zakupu',
@@ -160,10 +163,7 @@ const PositionsTable: React.FC<PositionsTableProps> = ({ positions, isLoading, c
       }),
       columnHelper.accessor('portfolio_weight_pct', {
         header: 'Udział %',
-        cell: (info) => {
-          const value = info.getValue();
-          return value == null ? NO_VALUE : `${Number(value).toFixed(2)}%`;
-        },
+        cell: (info) => formatPlainPercent(info.getValue()),
       }),
     ],
     [currencyCode]
@@ -182,6 +182,9 @@ const PositionsTable: React.FC<PositionsTableProps> = ({ positions, isLoading, c
     getSortedRowModel: getSortedRowModel(),
     getFilteredRowModel: getFilteredRowModel(),
     getExpandedRowModel: getExpandedRowModel(),
+    // Rows have no sub-rows; the expansion shows `PositionDetails` under the row. Without
+    // this, TanStack Table treats every row as not expandable and the toggle does nothing.
+    getRowCanExpand: () => true,
   });
 
   // Totals in the portfolio's currency; no partial sum when a rate is missing,

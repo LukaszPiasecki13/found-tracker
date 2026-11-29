@@ -6,6 +6,12 @@ uses it both for recording one new operation (`apply` on the current state) and
 for rebuilding a portfolio from its whole history after an edit or a delete
 (`rebuild`). Values are immutable; nothing here rounds (ADR-0010: the `Numeric`
 columns round on write, at the persistence boundary).
+
+Cost basis follows business ADR-0002: a buy opens a `Lot`, a sell consumes the
+oldest lots of the position first (FIFO, no choosing), a split rescales the open
+lots at an unchanged total cost. The position's cost is the cost still left in
+its lots; each slice a sell takes from a lot is a `LotConsumption` carrying the
+realized profit. `average_buy_price` stays a moving average, for information only.
 """
 
 from collections.abc import Iterable
@@ -63,12 +69,15 @@ class OperationInput:
     fee: Decimal = _ZERO
     fx_rate: Decimal = _ONE
     ratio: Decimal | None = None
+    # The recorded operation's id; lots and their consumptions point to it.
+    operation_id: int | None = None
 
     @classmethod
     def from_operation(cls, operation: OperationLike) -> OperationInput:
         """From a recorded operation; an unknown type is an
         `InvalidOperationError`."""
         return cls(
+            operation_id=getattr(operation, "id", None),
             operation_type=_operation_type(operation.operation_type),
             asset_id=operation.asset_id,
             quantity=operation.quantity,
@@ -81,10 +90,54 @@ class OperationInput:
 
 
 @dataclass(frozen=True, slots=True)
+class Lot:
+    """The shares one buy opened (ADR-0002): what is left of them, at the unit
+    cost (price plus the buy's fee per share, in the asset's currency) and the
+    broker's FX rate of the day of the buy. A split rescales quantity and unit
+    cost together, so the lot's total cost stays."""
+
+    open_operation_id: int | None
+    asset_id: int
+    quantity_open: Decimal
+    quantity_remaining: Decimal
+    unit_cost: Decimal
+    fx_rate: Decimal
+
+    @property
+    def cost_remaining(self) -> Decimal:
+        return self.quantity_remaining * self.unit_cost
+
+
+@dataclass(frozen=True, slots=True)
+class LotConsumption:
+    """The slice of one lot a sell consumed (FIFO). Cost and proceeds in the
+    asset's currency and in the portfolio's (the lot's FX rate for the cost, the
+    sell's for the proceeds); the sell's fee is spread over its slices by
+    quantity."""
+
+    open_operation_id: int | None
+    close_operation_id: int | None
+    asset_id: int
+    quantity: Decimal
+    cost: Decimal
+    cost_in_portfolio: Decimal
+    proceeds: Decimal
+    proceeds_in_portfolio: Decimal
+
+    @property
+    def realized(self) -> Decimal:
+        return self.proceeds - self.cost
+
+    @property
+    def realized_in_portfolio(self) -> Decimal:
+        return self.proceeds_in_portfolio - self.cost_in_portfolio
+
+
+@dataclass(frozen=True, slots=True)
 class PositionState:
     """A position: quantity held, weighted average buy price (fees included,
     in the asset's currency), weighted average FX rate, accumulated fees and
-    dividends."""
+    dividends, and the open lots its cost is made of (oldest first)."""
 
     asset_id: int
     quantity: Decimal
@@ -92,9 +145,23 @@ class PositionState:
     average_fx_rate: Decimal
     total_fees: Decimal = _ZERO
     total_dividends: Decimal = _ZERO
+    lots: tuple[Lot, ...] = ()
+
+    @property
+    def cost_basis(self) -> Decimal:
+        """The cost left in the open lots, in the asset's currency."""
+        return sum((lot.cost_remaining for lot in self.lots), _ZERO)
+
+    @property
+    def cost_basis_in_portfolio(self) -> Decimal:
+        """The same cost in the portfolio's currency, each lot at its own rate."""
+        return sum((lot.cost_remaining * lot.fx_rate for lot in self.lots), _ZERO)
 
     @classmethod
     def from_position(cls, position: PositionLike) -> PositionState:
+        """A stored row as a state. The FIFO lots are not stored on the row and
+        are not restored: fold a portfolio's history (`PortfolioLedger.rebuild`)
+        to get a state a sell can be applied to."""
         return cls(
             asset_id=position.asset_id,
             quantity=position.quantity,
@@ -113,6 +180,16 @@ class LedgerState:
     cash_balance: Decimal = _ZERO
     total_deposited: Decimal = _ZERO
     positions: tuple[PositionState, ...] = ()
+    # Every slice a sell took from a lot, in the order the history produced them.
+    consumptions: tuple[LotConsumption, ...] = ()
+    # Lots a sell used up completely (no longer in any position), so the stored
+    # consumptions still have their lot to point to.
+    closed_lots: tuple[Lot, ...] = ()
+
+    @property
+    def realized_profit_in_portfolio(self) -> Decimal:
+        """Profit already made on sold shares, in the portfolio's currency."""
+        return sum((c.realized_in_portfolio for c in self.consumptions), _ZERO)
 
     @classmethod
     def of(
@@ -186,6 +263,14 @@ def _buy(state: LedgerState, operation: OperationInput) -> LedgerState:
     if state.cash_balance + BUY_OVERDRAFT_TOLERANCE < total_cost:
         raise InsufficientCashError(state.cash_balance, total_cost)
 
+    lot = Lot(
+        open_operation_id=operation.operation_id,
+        asset_id=asset_id,
+        quantity_open=quantity,
+        quantity_remaining=quantity,
+        unit_cost=(quantity * price + fee) / quantity,
+        fx_rate=fx_rate,
+    )
     held = state.position(asset_id)
     if held is None:
         position = PositionState(
@@ -194,11 +279,13 @@ def _buy(state: LedgerState, operation: OperationInput) -> LedgerState:
             average_buy_price=(quantity * price + fee) / quantity,
             average_fx_rate=fx_rate,
             total_fees=fee,
+            lots=(lot,),
         )
     else:
         new_quantity = held.quantity + quantity
         position = replace(
             held,
+            lots=(*held.lots, lot),
             quantity=new_quantity,
             average_buy_price=(
                 held.quantity * held.average_buy_price + quantity * price + fee
@@ -215,6 +302,44 @@ def _buy(state: LedgerState, operation: OperationInput) -> LedgerState:
     )
 
 
+def _consume_fifo(
+    held: PositionState, operation: OperationInput
+) -> tuple[tuple[Lot, ...], tuple[Lot, ...], tuple[LotConsumption, ...]]:
+    """The lots left after the sell took its quantity from the oldest ones, the lots
+    it used up, and the slices it took (ADR-0002). The sell's fee is spread over the
+    slices by quantity."""
+    to_take = operation.quantity
+    sell_fx = operation.fx_rate
+    left: list[Lot] = []
+    used_up: list[Lot] = []
+    slices: list[LotConsumption] = []
+    for lot in held.lots:
+        if to_take == _ZERO:
+            left.append(lot)
+            continue
+        taken = min(lot.quantity_remaining, to_take)
+        to_take -= taken
+        cost = taken * lot.unit_cost
+        proceeds = taken * operation.price - operation.fee * taken / operation.quantity
+        slices.append(
+            LotConsumption(
+                open_operation_id=lot.open_operation_id,
+                close_operation_id=operation.operation_id,
+                asset_id=held.asset_id,
+                quantity=taken,
+                cost=cost,
+                cost_in_portfolio=cost * lot.fx_rate,
+                proceeds=proceeds,
+                proceeds_in_portfolio=proceeds * sell_fx,
+            )
+        )
+        if taken < lot.quantity_remaining:
+            left.append(replace(lot, quantity_remaining=lot.quantity_remaining - taken))
+        else:
+            used_up.append(replace(lot, quantity_remaining=_ZERO))
+    return tuple(left), tuple(used_up), tuple(slices)
+
+
 def _sell(state: LedgerState, operation: OperationInput) -> LedgerState:
     asset_id = _asset_id(operation)
     quantity = operation.quantity
@@ -226,16 +351,24 @@ def _sell(state: LedgerState, operation: OperationInput) -> LedgerState:
 
     proceeds = (quantity * operation.price - operation.fee) * operation.fx_rate
     remaining = held.quantity - quantity
+    lots, used_up, consumed = _consume_fifo(held, operation)
     if remaining == _ZERO:
         positions = state.without_position(asset_id)
     else:
         positions = state.with_position(
             replace(
-                held, quantity=remaining, total_fees=held.total_fees + operation.fee
+                held,
+                quantity=remaining,
+                total_fees=held.total_fees + operation.fee,
+                lots=lots,
             )
         )
     return replace(
-        state, cash_balance=state.cash_balance + proceeds, positions=positions
+        state,
+        cash_balance=state.cash_balance + proceeds,
+        positions=positions,
+        consumptions=(*state.consumptions, *consumed),
+        closed_lots=(*state.closed_lots, *used_up),
     )
 
 
@@ -316,6 +449,15 @@ def _split(state: LedgerState, operation: OperationInput) -> LedgerState:
         held,
         quantity=held.quantity * ratio,
         average_buy_price=held.average_buy_price / ratio,
+        lots=tuple(
+            replace(
+                lot,
+                quantity_open=lot.quantity_open * ratio,
+                quantity_remaining=lot.quantity_remaining * ratio,
+                unit_cost=lot.unit_cost / ratio,
+            )
+            for lot in held.lots
+        ),
     )
     return replace(state, positions=state.with_position(position))
 

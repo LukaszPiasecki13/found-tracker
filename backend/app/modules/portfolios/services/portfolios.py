@@ -1,6 +1,7 @@
 """Portfolio management: CRUD scoped to the owner, and the valued read models
 (summary list, detail with positions)."""
 
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy.exc import IntegrityError
@@ -17,6 +18,7 @@ from app.modules.portfolios.exceptions import (
     UnknownCurrencyError,
 )
 from app.modules.portfolios.models import Portfolio
+from app.modules.portfolios.repositories.lots import LotRepository
 from app.modules.portfolios.repositories.portfolios import PortfolioRepository
 from app.modules.portfolios.schemas.portfolios import (
     PortfolioCreateRequest,
@@ -31,7 +33,10 @@ from app.modules.portfolios.services.snapshots import SnapshotService, TwrResult
 
 
 def _summary_fields(
-    portfolio: Portfolio, valuation: PortfolioValuation, twr: TwrResult | None
+    portfolio: Portfolio,
+    valuation: PortfolioValuation,
+    twr: TwrResult | None,
+    realized_pnl: Decimal,
 ) -> dict[str, Any]:
     return {
         **dict(PortfolioResponse.model_validate(portfolio)),
@@ -42,6 +47,7 @@ def _summary_fields(
         "return_method": twr.method if twr is not None and not twr.pending else None,
         "return_pending": twr is not None and twr.pending,
         "total_fees": valuation.total_fees,
+        "realized_pnl": realized_pnl,
         "rate_missing": valuation.rate_missing,
     }
 
@@ -64,8 +70,10 @@ class PortfolioService:
         valuator: PortfolioValuator,
         fx_map_builder: FxMapBuilder,
         snapshot_service: SnapshotService,
+        lot_repo: LotRepository,
     ) -> None:
         self._repo = portfolio_repo
+        self._lots = lot_repo
         self._currencies = currency_service
         self._valuator = valuator
         self._fx = fx_map_builder
@@ -91,13 +99,17 @@ class PortfolioService:
             if portfolios
             else {}
         )
+        realized = self._lots.realized_profit_by_portfolio(
+            [portfolio.id for portfolio in portfolios]
+        )
         summaries = []
         for portfolio in portfolios:
             valuation = self._valuator.value(portfolio, portfolio.positions, fx_rates)
             twr = self._snapshots.twr(portfolio, valuation.total_value)
-            summaries.append(
-                PortfolioSummaryResponse(**_summary_fields(portfolio, valuation, twr))
+            fields = _summary_fields(
+                portfolio, valuation, twr, realized.get(portfolio.id, Decimal(0))
             )
+            summaries.append(PortfolioSummaryResponse(**fields))
         return summaries
 
     def get_detail(self, portfolio_id: int, owner_id: int) -> PortfolioDetailResponse:
@@ -108,8 +120,11 @@ class PortfolioService:
         fx_rates = self._fx.build([portfolio.base_currency_id])
         valuation = self._valuator.value(portfolio, positions, fx_rates)
         twr = self._snapshots.twr(portfolio, valuation.total_value)
+        realized = self._lots.realized_profit_by_portfolio([portfolio.id])
         return PortfolioDetailResponse(
-            **_summary_fields(portfolio, valuation, twr),
+            **_summary_fields(
+                portfolio, valuation, twr, realized.get(portfolio.id, Decimal(0))
+            ),
             positions=[
                 position_response(position, position_valuation)
                 for position, position_valuation in zip(

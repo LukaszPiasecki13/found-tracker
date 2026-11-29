@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from app.modules.portfolios.exceptions import (
-    PriceDataMissingError,
+    RateMissingError,
     UnsupportedIntervalError,
 )
 from app.modules.portfolios.schemas.metrics import AccountVectorsQuery
@@ -156,10 +156,10 @@ def test_a_missing_rate_fails_the_request(prices: FakePrices) -> None:
     pln.portfolio_id = 2
     account, _ = _account([usd, pln], provider=prices)
 
-    with pytest.raises(PriceDataMissingError) as raised:
+    with pytest.raises(RateMissingError) as raised:
         account.account_vectors(1, _query('["net_deposits_vector"]'), 2)
 
-    assert raised.value.code == "PRICE_DATA_MISSING"
+    assert raised.value.code == "RATE_MISSING"
 
 
 def test_no_operations_gives_an_empty_response(prices: FakePrices) -> None:

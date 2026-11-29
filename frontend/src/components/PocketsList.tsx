@@ -21,7 +21,7 @@ import TrendingDownIcon from '@mui/icons-material/TrendingDown';
 import { usePockets, useDeletePocket } from '../hooks/usePockets';
 import { getErrorMessage } from '../lib/errors';
 import { pocketPath } from '../lib/routes';
-import { NO_VALUE, formatMoney } from '../utils/formatMoney';
+import { NO_VALUE, formatMoney, formatPlainPercent } from '../utils/formatMoney';
 import AddPocketDialog from './dialogs/AddPocketDialog';
 import EditPocketDialog from './dialogs/EditPocketDialog';
 import ConfirmDialog from './ConfirmDialog';
@@ -45,7 +45,9 @@ const ProfitLine: React.FC<{ pocket: Pocket }> = ({ pocket }) => {
       <TrendIcon fontSize="small" color={isGain ? 'success' : 'error'} />
       <Typography variant="body1" color={isGain ? 'success.main' : 'error.main'}>
         {formatMoney(pocket.total_profit_loss, currency)}
-        {pocket.total_return_pct != null && <> (TWR {pocket.total_return_pct.toFixed(2)}%)</>}
+        {pocket.total_return_pct != null && (
+          <> (TWR {formatPlainPercent(pocket.total_return_pct)})</>
+        )}
         {pocket.return_pending && <> (TWR w obliczaniu…)</>}
       </Typography>
     </Box>

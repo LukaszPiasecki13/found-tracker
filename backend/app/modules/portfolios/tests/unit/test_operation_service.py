@@ -105,12 +105,18 @@ def history() -> list[SimpleNamespace]:
 
 
 @pytest.fixture
+def lot_repo() -> MagicMock:
+    return MagicMock()
+
+
+@pytest.fixture
 def service(
     portfolio_repo: MagicMock,
     position_repo: MagicMock,
     operation_repo: MagicMock,
     assets: MagicMock,
     history: list[SimpleNamespace],
+    lot_repo: MagicMock,
 ) -> OperationService:
     def create(**values: Any) -> SimpleNamespace:
         operation = _stored(values.pop("operation_type"), id=len(history) + 1, **values)
@@ -161,7 +167,12 @@ def service(
     operation_repo.create_many.side_effect = create_many
 
     return OperationService(
-        portfolio_repo, position_repo, operation_repo, assets, PortfolioLedger()
+        portfolio_repo,
+        position_repo,
+        operation_repo,
+        assets,
+        PortfolioLedger(),
+        lot_repo,
     )
 
 
@@ -331,6 +342,7 @@ def test_record_buy_of_new_ticker_creates_asset_inside_the_same_transaction(
     position_repo: MagicMock,
     assets: MagicMock,
     session: MagicMock,
+    lot_repo: MagicMock,
 ) -> None:
     portfolio_repo.get_owned.return_value = _portfolio()
     position_repo.list_by_portfolio.return_value = []
@@ -366,6 +378,16 @@ def test_record_buy_of_new_ticker_creates_asset_inside_the_same_transaction(
         average_fx_rate=D("1"),
         total_fees=D("1"),
         total_dividends=D("0"),
+        cost_basis=D("201.0"),
+        cost_basis_in_portfolio=D("201.0"),
+    )
+    # The buy's lot is stored with the position (ADR-0002).
+    lot_repo.clear.assert_called_once_with(1)
+    [lot] = lot_repo.add_lots.call_args.args[0]
+    assert (lot.asset_id, lot.quantity_remaining, lot.unit_cost) == (
+        42,
+        D("2"),
+        D("100.5"),
     )
     session.commit.assert_called_once()
 

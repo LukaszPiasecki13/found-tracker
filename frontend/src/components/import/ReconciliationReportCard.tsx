@@ -10,6 +10,7 @@ import {
   Divider,
 } from '@mui/material';
 import type { ReconciliationReport } from '../../types/api';
+import { formatNumber } from '../../utils/formatMoney';
 
 interface ReconciliationReportCardProps {
   reconciliation: ReconciliationReport | null;
@@ -62,7 +63,7 @@ export const ReconciliationReportCard: React.FC<ReconciliationReportCardProps> =
             <Divider sx={{ my: 2 }} />
             <Typography variant="body2">
               Zysk ze zamkniętych pozycji (raportowany):{' '}
-              <strong>{reconciliation.closed_profit_reported.toFixed(2)}</strong>
+              <strong>{formatNumber(reconciliation.closed_profit_reported)}</strong>
             </Typography>
           </>
         )}

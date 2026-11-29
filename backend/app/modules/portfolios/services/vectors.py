@@ -46,7 +46,7 @@ from itertools import groupby
 
 import numpy as np
 
-from app.modules.assets.exceptions import RateMissingError
+from app.modules.assets.exceptions import RateMissingError as AssetRateMissingError
 from app.modules.assets.models.assets import Asset
 from app.modules.assets.services.assets import AssetService
 from app.modules.assets.services.fx_rates import FxRateService
@@ -55,6 +55,7 @@ from app.modules.assets.services.prices import PriceService
 from app.modules.portfolios.domain import OperationType
 from app.modules.portfolios.exceptions import (
     PriceDataMissingError,
+    RateMissingError,
 )
 from app.modules.portfolios.models import Operation
 from app.modules.portfolios.services.benchmarks import benchmark_vectors
@@ -72,17 +73,17 @@ from app.modules.portfolios.services.operation_flows import (
     transaction_cost_change,
 )
 from app.modules.portfolios.services.performance import drawdown, twr_index, xirr
-from app.modules.portfolios.services.series import Vector, filled_series
+from app.modules.portfolios.services.series import (
+    LOOKBACK_DAYS,
+    Vector,
+    carried_into,
+    filled_series,
+    reaches,
+)
 
 logger = logging.getLogger(__name__)
 
 _DAY_SECONDS = 24 * 60 * 60
-# A stored history "reaches" a day when its first provider value (not today's
-# synthetic one the daily refresh stores) is at most this much later: no close
-# exists on a weekend or a holiday (the longest exchange break, a holiday week's
-# end, is five days), and asking the provider again would not produce one - it
-# would only refetch the same history on every request (ADR-0024).
-_FIRST_VALUE_TOLERANCE = timedelta(days=5)
 _SATURDAY = 5
 _ZERO = Decimal("0")
 _ONE = Decimal("1")
@@ -167,6 +168,12 @@ class VectorCalculator:
             latest = current()
             if latest is not None:
                 values[-1] = float(latest)
+        if values[0] is None:
+            # A range that opens on a weekend or holiday starts from the last value
+            # before it; only without one is the first later value carried backward.
+            carried = carried_into(history, first_day)
+            if carried is not None:
+                values[0] = float(history[carried])
         return np.array(filled_series(values, label), dtype=float)
 
     def _close_vector(self, ticker: str, ordered: Sequence[Operation]) -> Vector:
@@ -206,33 +213,36 @@ class VectorCalculator:
         self, asset: Asset, ordered: Sequence[Operation]
     ) -> dict[date, Decimal]:
         """Decision DEC-03: the stored closes of the range. A history that does not
-        reach the first held day (within `_FIRST_VALUE_TOLERANCE`, so a first day
-        on a weekend or a holiday does not refetch it on every request) is
-        backfilled from the provider first
+        reach the first held day (`reaches`: a first day on a weekend or a holiday
+        is carried over from the close before it, today's synthetic close does not
+        count) is backfilled from the provider first
         (`MarketDataService.backfill_closes` commits its own transaction, ADR-0015),
         then read again. A provider failure propagates as MarketDataUnavailableError."""
         start, end = self._start.date(), self._end.date()
-        history, first_solid = self._read_closes(asset.id, start, end)
+        history, solid = self._read_closes(asset.id, start, end)
         first_held = max(start, naive_utc(ordered[0].operation_date).date())
-        if first_solid is None or first_solid > first_held + _FIRST_VALUE_TOLERANCE:
-            self._market_data.backfill_closes([asset], start, end)
+        if not reaches(solid, first_held, start):
+            # From the lookback on (a range opening on a weekend needs the close before
+            # it); the provider's end is exclusive, so a single day asks for itself.
+            lookback = start - timedelta(days=LOOKBACK_DAYS)
+            end_exclusive = max(end, start + timedelta(days=1))
+            self._market_data.backfill_closes([asset], lookback, end_exclusive)
             history, _ = self._read_closes(asset.id, start, end)
         return history
 
     def _read_closes(
         self, asset_id: int, start: date, end: date
-    ) -> tuple[dict[date, Decimal], date | None]:
+    ) -> tuple[dict[date, Decimal], list[date]]:
         """Stored closes for `start <= day < end`, one per day (the winning source),
-        and the first day of one that is not synthetic (a provider's or manual
-        observation, not a quote taken mid-session); a single-day range
-        (`start == end`) reads that day."""
+        plus those of the days just before `start` (see `LOOKBACK_DAYS`); a
+        single-day range (`start == end`) reads that day. Also the days of the
+        closes that are not synthetic (a provider's or manual observation, not a
+        quote taken mid-session): only those say the history was fetched (ADR-0024)."""
         last = max(start, end - timedelta(days=1))
-        series = self._prices.series(asset_id, from_date=start, to_date=last)
+        first = start - timedelta(days=LOOKBACK_DAYS)
+        series = self._prices.series(asset_id, from_date=first, to_date=last)
         closes = {item.day: item.close for item in series.items}
-        first_solid = min(
-            (item.day for item in series.items if not item.is_synthetic), default=None
-        )
-        return closes, first_solid
+        return closes, [item.day for item in series.items if not item.is_synthetic]
 
     def _current_close(self, asset: Asset) -> Decimal | None:
         """Decision DEC-14: the latest stored close while it is fresh, the provider's
@@ -249,7 +259,7 @@ class VectorCalculator:
     def rate_vector(self, currency: str, target: str | None = None) -> Vector:
         """Units of `target` (the base currency by default) per one unit of
         `currency`, day by day. A currency already in `target` needs no rate and
-        no lookup."""
+        no lookup. Raises RateMissingError when the pair has no rate at all."""
         target = target or self._base
         if currency == target:
             return np.ones(self.length, dtype=float)
@@ -257,46 +267,52 @@ class VectorCalculator:
         cached = self._rates.get(key)
         if cached is not None:
             return cached
-        vector = self._daily_series(
-            f"{currency}{target}",
-            self._stored_rates(currency, target),
-            lambda: self._current_rate(currency, target),
-        )
+        try:
+            vector = self._daily_series(
+                f"{currency}{target}",
+                self._stored_rates(currency, target),
+                lambda: self._current_rate(currency, target),
+            )
+        except PriceDataMissingError as err:
+            # No rate at all for the pair: the same error every endpoint gives.
+            raise RateMissingError from err
         self._rates[key] = vector
         return vector
 
     def _stored_rates(self, currency: str, target: str) -> dict[date, Decimal]:
         """Decision DEC-13: the stored daily rates of the pair, used only when they
-        reach the start of the range (within `_FIRST_VALUE_TOLERANCE`; today's
-        synthetic rate does not count). The refresh stores today's rate alone, so a
-        short history would be stretched over the whole range by the fill; then the
-        provider's history of the range is stored first
+        reach the start of the range (today's synthetic rate does not count). The
+        refresh stores today's rate alone, so a short history would be stretched over
+        the whole range by the fill; then the provider's history is stored first
         (`MarketDataService.backfill_fx_history` commits its own transaction,
         ADR-0024) and read again - the next request finds it stored."""
         start, end = self._start.date(), self._end.date()
-        history, first_solid = self._read_rates(currency, target, start, end)
-        if first_solid is not None and first_solid <= start + _FIRST_VALUE_TOLERANCE:
+        history, solid = self._read_rates(currency, target, start, end)
+        if reaches(solid, start, start):
             return history
-        self._market_data.backfill_fx_history(currency, target, start, end)
+        # The provider's end is exclusive: a single-day range still asks for its day.
+        first = start - timedelta(days=LOOKBACK_DAYS)
+        self._market_data.backfill_fx_history(
+            currency, target, first, max(end, start + timedelta(days=1))
+        )
         return self._read_rates(currency, target, start, end)[0]
 
     def _read_rates(
         self, currency: str, target: str, start: date, end: date
-    ) -> tuple[dict[date, Decimal], date | None]:
-        """Stored rates of the range, and the first day of one that is not
-        synthetic (today's rate the refresh stores is)."""
+    ) -> tuple[dict[date, Decimal], list[date]]:
+        """Stored rates of the range plus the days just before `start`, and the days
+        of the rates that are not synthetic (today's rate the refresh stores is)."""
         last = max(start, end - timedelta(days=1))
-        rows = self._fx.history(currency, target, from_date=start, to_date=last)
-        first_solid = min(
-            (row.rate_date for row in rows if not row.is_synthetic), default=None
-        )
-        return daily_rates(rows), first_solid
+        first = start - timedelta(days=LOOKBACK_DAYS)
+        rows = self._fx.history(currency, target, from_date=first, to_date=last)
+        solid = [row.rate_date for row in rows if not row.is_synthetic]
+        return daily_rates(rows), solid
 
     def _current_rate(self, currency: str, target: str) -> Decimal | None:
         """Decision DEC-14 for rates: the stored rate while fresh, else the provider."""
         try:
             quote = self._fx.get_rate(currency, target, self._end.date())
-        except RateMissingError:
+        except AssetRateMissingError:
             quote = None
         if quote is not None and not quote.stale:
             return quote.rate
@@ -429,9 +445,13 @@ class VectorCalculator:
                     end=self._end.date(),
                     length=self.length,
                     rate_vector=self.rate_vector,
+                    backfill=self._backfill_closes,
                 )
             )
         return self._benchmarks
+
+    def _backfill_closes(self, asset: Asset, start: date, end: date) -> None:
+        self._market_data.backfill_closes([asset], start, end)
 
 
 # Request key -> vector. `pocket_value_vector` is the frontend's historical name.

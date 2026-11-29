@@ -11,6 +11,8 @@ from app.modules.core_data.models import User
 from app.modules.portfolios.models import (
     ImportBatch,
     ImportRow,
+    Lot,
+    LotConsumption,
     Operation,
     Portfolio,
     PortfolioDaily,
@@ -27,6 +29,8 @@ __all__ = [
     "ImportBatch",
     "ImportRow",
     "JobRun",
+    "Lot",
+    "LotConsumption",
     "Operation",
     "Portfolio",
     "PortfolioDaily",

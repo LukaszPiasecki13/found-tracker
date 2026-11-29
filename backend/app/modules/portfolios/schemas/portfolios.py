@@ -1,6 +1,7 @@
 """Pydantic schemas for portfolios."""
 
 from datetime import datetime
+from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -64,6 +65,9 @@ class PortfolioSummaryResponse(PortfolioResponse):
     when any position lacks a currency rate: a partial sum would silently
     understate the portfolio. `total_fees` never needs a rate.
 
+    `realized_pnl` is the profit already made on sold shares, in the portfolio's
+    currency (FIFO lots, business ADR-0002); `0` when nothing was sold.
+
     `total_return_pct` is the cumulative time-weighted return since the first
     operation (ADR-0004), `return_method` names how it was computed; both are
     `null` when it cannot be told (no history of closes, no current valuation).
@@ -78,6 +82,7 @@ class PortfolioSummaryResponse(PortfolioResponse):
     return_method: str | None = None
     return_pending: bool = False
     total_fees: RoundedFees
+    realized_pnl: RoundedValue = Decimal(0)
     rate_missing: bool = False
 
 
