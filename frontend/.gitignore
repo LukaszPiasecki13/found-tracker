@@ -25,3 +25,7 @@ dist-ssr
 
 # Test coverage report (npm run test:coverage)
 coverage
+
+# Playwright end-to-end suite
+/e2e-report/
+/e2e-results/
