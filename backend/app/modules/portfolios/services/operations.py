@@ -7,6 +7,7 @@ portfolio's cash and positions consistent with them.
 new cash balance and the position - or rolls all of it back.
 """
 
+import logging
 from collections.abc import Collection, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -49,6 +50,8 @@ from app.modules.portfolios.schemas.operations import (
     OperationUpdateRequest,
 )
 from app.modules.portfolios.services.snapshots import operation_day
+
+logger = logging.getLogger(__name__)
 
 # `OperationUpdateRequest` fields that are NOT NULL columns: `null` = unchanged.
 _NULLABLE_UPDATE_FIELDS = frozenset({"notes"})
@@ -358,7 +361,11 @@ class OperationService:
                 with self._operation_repo.transaction():
                     self._portfolio_repo.lock_owned(portfolio_id, owner_id)
                     self._rebuild(portfolio_id, owner_id)
-            except OperationRejectedError:
+            except OperationRejectedError as err:
+                # Its stored history no longer passes the ledger: left as it is.
+                logger.warning(
+                    "Portfolio %s not rebuilt: %s", portfolio_id, err.message
+                )
                 continue
             rebuilt += 1
         return rebuilt

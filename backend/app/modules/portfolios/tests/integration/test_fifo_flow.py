@@ -255,3 +255,28 @@ def test_a_position_stored_before_the_lots_is_valued_at_its_average_until_rebuil
 
     assert rebuilt >= 1
     assert scenario.detail()["positions"][0]["cost_basis"] == 602.5
+
+
+def test_deleting_a_portfolio_removes_its_lots_and_consumptions(
+    integration_client: TestClient,
+    integration_session: Session,
+    integration_data: IntegrationData,
+    auth_headers: dict[str, str],
+) -> None:
+    scenario = _scenario(
+        integration_client, integration_session, integration_data, auth_headers
+    )
+    scenario.golden()
+
+    deleted = integration_client.delete(
+        f"/portfolios/{scenario.portfolio_id}", headers=auth_headers
+    )
+
+    assert deleted.status_code == 204, deleted.text
+    for model in (Lot, LotConsumption):
+        assert (
+            integration_session.scalar(
+                select(model.id).where(model.portfolio_id == scenario.portfolio_id)
+            )
+            is None
+        )

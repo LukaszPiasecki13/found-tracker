@@ -10,14 +10,17 @@ call the provider except through `refresh_prices`, started as a background task
 by `POST /assets/refresh-prices`.
 """
 
+import logging
 from collections.abc import Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from app.core.dependencies import SessionScope, session_scope
-from app.core.errors import BondDataUnavailableError
+from app.core.errors import APIError, BondDataUnavailableError
 from app.core.utils import utc_today
 from app.modules.assets import wiring as assets_wiring
 from app.modules.assets.models.assets import Asset
@@ -29,6 +32,8 @@ from app.modules.assets.wiring import (
     build_daily_refresh_service,
     build_market_data_service,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,8 +127,12 @@ def daily_refresh(scope: SessionScope = session_scope) -> None:
     `STALE_RUN_AFTER`; a rerun rewrites the same rows."""
     day = utc_today()
     # The benchmark indices exist before the prices are refreshed, so they get
-    # today's close like every asset (idempotent).
-    seed_benchmark_assets(scope)
+    # today's close like every asset (idempotent). A failure here (a race creating
+    # an asset, an unknown currency) must not stop the day's rates and prices.
+    try:
+        seed_benchmark_assets(scope)
+    except APIError, SQLAlchemyError:
+        logger.exception("Seeding the benchmark assets failed; refreshing the rest")
     refresh_fx_rates(scope)
     refresh_prices(None, scope)
     sync_bond_terms(None, scope)

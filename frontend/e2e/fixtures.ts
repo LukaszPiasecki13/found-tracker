@@ -26,12 +26,12 @@ export interface Asset {
 export interface OperationInput {
   operation_type: OperationType | string;
   operation_date: string;
-  asset_id?: number | null;
-  quantity?: number | string;
-  price?: number | string;
-  amount?: number | string | null;
-  fee?: number | string;
-  fx_rate?: number | string;
+  asset_id?: number | null | undefined;
+  quantity?: number | string | undefined;
+  price?: number | string | undefined;
+  amount?: number | string | null | undefined;
+  fee?: number | string | undefined;
+  fx_rate?: number | string | undefined;
   [extra: string]: unknown;
 }
 
@@ -50,7 +50,7 @@ export class Api {
   async get<T>(path: string, params?: Record<string, string | number | boolean>): Promise<T> {
     const response = await this.request.get(`${API_URL}${path}`, {
       headers: this.headers(),
-      params,
+      ...(params ? { params } : {}),
     });
     expect(response.status(), `${path}: ${await response.text()}`).toBe(200);
     return (await response.json()) as T; // the caller names the response shape

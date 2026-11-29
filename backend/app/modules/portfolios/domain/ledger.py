@@ -159,6 +159,9 @@ class PositionState:
 
     @classmethod
     def from_position(cls, position: PositionLike) -> PositionState:
+        """A stored row as a state. The FIFO lots are not stored on the row and
+        are not restored: fold a portfolio's history (`PortfolioLedger.rebuild`)
+        to get a state a sell can be applied to."""
         return cls(
             asset_id=position.asset_id,
             quantity=position.quantity,

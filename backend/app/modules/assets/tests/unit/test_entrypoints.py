@@ -4,9 +4,11 @@
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 
 from app.modules.assets import entrypoints
 from app.modules.assets import wiring as assets_wiring
@@ -296,3 +298,35 @@ def test_the_daily_refresh_seeds_the_benchmarks_before_the_prices(
 
     # The index assets exist before the prices are refreshed, so they get today's close.
     assert calls == ["seed", "fx", "prices", "terms", "bonds", "finish"]
+
+
+def test_a_failed_benchmark_seed_does_not_stop_the_days_refresh(
+    scope: Scope, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+
+    def failing_seed(_: Any) -> None:
+        raise IntegrityError("INSERT", {}, Exception("race"))
+
+    monkeypatch.setattr(entrypoints, "seed_benchmark_assets", failing_seed)
+    monkeypatch.setattr(
+        entrypoints, "refresh_fx_rates", lambda scope: calls.append("fx")
+    )
+    monkeypatch.setattr(
+        entrypoints, "refresh_prices", lambda ids, scope: calls.append("prices")
+    )
+    monkeypatch.setattr(
+        entrypoints, "sync_bond_terms", lambda ids, scope: calls.append("terms")
+    )
+    monkeypatch.setattr(
+        entrypoints, "refresh_bond_prices", lambda ids, scope: calls.append("bonds")
+    )
+    monkeypatch.setattr(
+        entrypoints,
+        "build_daily_refresh_service",
+        lambda session: SimpleNamespace(finish=lambda day: calls.append("finish")),
+    )
+
+    entrypoints.daily_refresh(scope)
+
+    assert calls == ["fx", "prices", "terms", "bonds", "finish"]
