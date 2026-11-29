@@ -61,8 +61,13 @@ Docelowa architektura: Layered Modular Monolith wzorowany na projekcie
 
 ## Constraints
 
-**Git.** Nie wykonuj `commit`, `push`, `rebase`, `merge`, `reset` bez wyraźnej zgody w
-rozmowie.
+**Git.** Na gałęziach roboczych (nie `main`/`master`) agent może bez pytania tworzyć gałęzie,
+robić `add`, `commit`, `push`, `merge origin/main` do swojej gałęzi, `fetch`, `pull`, `stash`,
+`checkout`/`switch` oraz otwierać PR. Zmiany na `main`/`master` blokuje hook
+`.claude/protect_main.py` (commit, merge, rebase, push, edycje plików, scalenie PR i zapis na
+`main` przez GitHub MCP) — PR do `main` scala człowiek. Operacje destrukcyjne (`rebase`,
+`reset`, `clean`, `push --force`, `filter-branch`) wymagają wyraźnej zgody w rozmowie lub są
+zabronione w `.claude/settings.json`.
 
 **Python environment.** Cały Python przechodzi przez `.venv` w katalogu głównym repo, nigdy
 przez interpreter systemowy. Instalacja zależności wymaga zgody.
