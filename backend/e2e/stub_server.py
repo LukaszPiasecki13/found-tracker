@@ -10,15 +10,20 @@ Rate limiting is off. Refuses to start unless `ENVIRONMENT` is `development` or
 
 import argparse
 import os
+from contextlib import suppress
+from datetime import timedelta
 
 import uvicorn
 from sqlalchemy.engine import make_url
 
 from app.core.config import get_settings
+from app.core.dependencies import session_scope
 from app.core.rate_limit import limiter
 from app.core.utils import utc_today
 from app.modules.assets import entrypoints as assets_entrypoints
 from app.modules.assets import wiring as assets_wiring
+from app.modules.assets.exceptions import CurrencyAlreadyExistsError
+from app.modules.assets.schemas.currencies import CurrencyCreateRequest
 from e2e.stub_market_data import StubBondDataProvider, StubMarketDataProvider
 
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
@@ -31,6 +36,34 @@ def _refuse_unsafe_target() -> None:
     host = make_url(settings.database_url).host or ""
     if host not in _LOCAL_HOSTS:
         raise SystemExit(f"refusing to run the E2E server against {host!r}")
+
+
+# A currency no provider quotes: created without a rate, it has no rate history, so a
+# portfolio in it (or holding assets in it) is "rate missing".
+UNQUOTED_CURRENCY = "XTS"
+
+
+def _seed_reference_data() -> None:
+    """The benchmark indices and the unquoted currency the suite uses (idempotent)."""
+    assets_entrypoints.seed_benchmark_assets()
+    with session_scope() as session, suppress(CurrencyAlreadyExistsError):
+        assets_wiring.build_currency_service(session).create(
+            CurrencyCreateRequest(code=UNQUOTED_CURRENCY)
+        )
+
+
+def _prefill_price_history() -> None:
+    """A year of closes of every asset, as if the daily job had run all that time.
+
+    The chart reads stored closes and only backfills a history that does not reach
+    the range start, so tests that open different ranges at the same time would see
+    each other's partial backfills. Closes come from the formula of the stub, so a
+    test can still compute every value it expects."""
+    today = utc_today()
+    with session_scope() as session:
+        assets = assets_wiring.build_asset_service(session).list_assets()
+        market_data = assets_wiring.build_market_data_service(session)
+        market_data.backfill_closes(assets, today - timedelta(days=400), today)
 
 
 def main() -> None:
@@ -46,8 +79,8 @@ def main() -> None:
     # Every test registers its own user from one address: the per-IP limits of
     # sign-up, login and refresh would throttle the suite, not exercise it.
     limiter.enabled = False
-    # The benchmark indices the comparison charts draw (the daily job does the same).
-    assets_entrypoints.seed_benchmark_assets()
+    _seed_reference_data()
+    _prefill_price_history()
     uvicorn.run("app.main:app", host=args.host, port=args.port, log_level="warning")
 
 
