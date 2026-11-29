@@ -147,5 +147,5 @@ def build_currency_split_service(session: Session) -> CurrencySplitService:
         PortfolioRepository(session),
         build_position_service(session),
         assets_wiring.build_currency_service(session),
-        assets_wiring.build_fx_rate_service(session),
+        build_fx_rate_service(session),
     )
