@@ -265,3 +265,34 @@ def test_seed_benchmark_assets_delegates_to_the_asset_service(
 
     assert result.asset_ids == [10, 11, 12]
     assert scope.opened == 1
+
+
+def test_the_daily_refresh_seeds_the_benchmarks_before_the_prices(
+    scope: Scope, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(
+        entrypoints, "seed_benchmark_assets", lambda scope: calls.append("seed")
+    )
+    monkeypatch.setattr(
+        entrypoints, "refresh_fx_rates", lambda scope: calls.append("fx")
+    )
+    monkeypatch.setattr(
+        entrypoints, "refresh_prices", lambda ids, scope: calls.append("prices")
+    )
+    monkeypatch.setattr(
+        entrypoints, "sync_bond_terms", lambda ids, scope: calls.append("terms")
+    )
+    monkeypatch.setattr(
+        entrypoints, "refresh_bond_prices", lambda ids, scope: calls.append("bonds")
+    )
+    monkeypatch.setattr(
+        entrypoints,
+        "build_daily_refresh_service",
+        lambda session: SimpleNamespace(finish=lambda day: calls.append("finish")),
+    )
+
+    entrypoints.daily_refresh(scope)
+
+    # The index assets exist before the prices are refreshed, so they get today's close.
+    assert calls == ["seed", "fx", "prices", "terms", "bonds", "finish"]

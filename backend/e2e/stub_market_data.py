@@ -28,8 +28,10 @@ INSTRUMENTS: dict[str, tuple[str, Decimal, str]] = {
     "PKN.WA": ("PLN", Decimal("65"), "Orlen SA"),
     "SAP.DE": ("EUR", Decimal("140"), "SAP SE"),
     "SIE.DE": ("EUR", Decimal("170"), "Siemens AG"),
+    # The benchmark indices (`assets.constants.BENCHMARK_ASSETS`).
     "^GSPC": ("USD", Decimal("4700"), "S&P 500"),
-    "WIG20.WA": ("PLN", Decimal("2300"), "WIG20"),
+    "^NDX": ("USD", Decimal("16500"), "NASDAQ-100"),
+    "ETFBW20TR.WA": ("PLN", Decimal("2900"), "Beta ETF WIG20TR"),
     "E2ETEST": ("USD", Decimal("100"), "E2E Test Asset"),
 }
 

@@ -116,11 +116,14 @@ def refresh_bond_prices(
 
 
 def daily_refresh(scope: SessionScope = session_scope) -> None:
-    """The day's job (ADR-0017): today's FX rates, stock/ETF prices, bond
-    series terms, and bond prices, then the run is marked finished. A failed
-    run is not marked finished and may be started again after
+    """The day's job (ADR-0017): the benchmark index assets, today's FX rates,
+    stock/ETF prices, bond series terms, and bond prices, then the run is marked
+    finished. A failed run is not marked finished and may be started again after
     `STALE_RUN_AFTER`; a rerun rewrites the same rows."""
     day = utc_today()
+    # The benchmark indices exist before the prices are refreshed, so they get
+    # today's close like every asset (idempotent).
+    seed_benchmark_assets(scope)
     refresh_fx_rates(scope)
     refresh_prices(None, scope)
     sync_bond_terms(None, scope)

@@ -17,6 +17,7 @@ from sqlalchemy.engine import make_url
 from app.core.config import get_settings
 from app.core.rate_limit import limiter
 from app.core.utils import utc_today
+from app.modules.assets import entrypoints as assets_entrypoints
 from app.modules.assets import wiring as assets_wiring
 from e2e.stub_market_data import StubBondDataProvider, StubMarketDataProvider
 
@@ -45,6 +46,8 @@ def main() -> None:
     # Every test registers its own user from one address: the per-IP limits of
     # sign-up, login and refresh would throttle the suite, not exercise it.
     limiter.enabled = False
+    # The benchmark indices the comparison charts draw (the daily job does the same).
+    assets_entrypoints.seed_benchmark_assets()
     uvicorn.run("app.main:app", host=args.host, port=args.port, log_level="warning")
 
 
