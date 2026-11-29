@@ -1,13 +1,42 @@
+import { useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { pocketService } from '../services/pocketService';
-import type { CreatePocketRequest, UpdatePocketRequest } from '../types/api';
+import type { CreatePocketRequest, Pocket, UpdatePocketRequest } from '../types/api';
 import { invalidatePortfolioData } from '../lib/queryClient';
 import { useNotify } from './useNotify';
 
+// A return waiting for its price history (`return_pending`) is read again until the
+// background job has stored it: every PENDING_POLL_INTERVAL_MS, at most MAX_PENDING_POLLS
+// times per run.
+export const PENDING_POLL_INTERVAL_MS = 3000;
+export const MAX_PENDING_POLLS = 10;
+
+/** The delay before the next read while a return is pending, `false` when none is or the
+ * polls of this run are used up (`pollsSoFar` counts the ones already scheduled). */
+export const pendingPollInterval = (
+  pockets: Pocket[] | undefined,
+  pollsSoFar: number
+): number | false =>
+  pockets?.some((pocket) => pocket.return_pending) && pollsSoFar < MAX_PENDING_POLLS
+    ? PENDING_POLL_INTERVAL_MS
+    : false;
+
+const usePendingReturnPolling = () => {
+  const polls = useRef(0);
+  return (pockets: Pocket[] | undefined): number | false => {
+    const interval = pendingPollInterval(pockets, polls.current);
+    polls.current =
+      interval === false && !pockets?.some((p) => p.return_pending) ? 0 : polls.current + 1;
+    return interval;
+  };
+};
+
 export const usePockets = () => {
+  const pollWhilePending = usePendingReturnPolling();
   return useQuery({
     queryKey: ['pockets'],
     queryFn: pocketService.getPockets,
+    refetchInterval: (query) => pollWhilePending(query.state.data),
   });
 };
 
@@ -20,10 +49,12 @@ export const usePocket = (id: number) => {
 };
 
 export const usePocketByName = (name: string) => {
+  const pollWhilePending = usePendingReturnPolling();
   return useQuery({
     queryKey: ['pockets', 'by-name', name],
     queryFn: () => pocketService.getPocketByName(name),
     enabled: !!name,
+    refetchInterval: (query) => pollWhilePending(query.state.data ? [query.state.data] : undefined),
   });
 };
 

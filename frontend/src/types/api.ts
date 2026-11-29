@@ -109,6 +109,9 @@ export interface Pocket {
   // Cumulative time-weighted return (%) since the first operation; null when it cannot be told.
   total_return_pct?: number | null;
   return_method?: string | null;
+  // True while the return is null only for now: a price history is fetched in the
+  // background, read the portfolio again soon.
+  return_pending?: boolean;
   rate_missing?: boolean;
 }
 

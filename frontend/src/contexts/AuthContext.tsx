@@ -8,6 +8,7 @@ import { authService } from '../services/authService';
 import type { UserProfile, LoginRequest, RegisterRequest } from '../types/api';
 import { SESSION_EXPIRED_EVENT, refreshTokens } from '../lib/api';
 import { getErrorMessage, isClientError } from '../lib/errors';
+import { clearPersistedQueryCache } from '../lib/queryPersistence';
 import { tokenStorage } from '../lib/tokenStorage';
 
 interface AuthContextType {
@@ -39,6 +40,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     tokenStorage.clear();
     setUser(null);
     queryClient.clear();
+    clearPersistedQueryCache();
   }, [queryClient]);
 
   // Restore the session from a stored token on mount.

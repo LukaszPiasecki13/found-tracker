@@ -46,6 +46,7 @@ const ProfitLine: React.FC<{ pocket: Pocket }> = ({ pocket }) => {
       <Typography variant="body1" color={isGain ? 'success.main' : 'error.main'}>
         {formatMoney(pocket.total_profit_loss, currency)}
         {pocket.total_return_pct != null && <> (TWR {pocket.total_return_pct.toFixed(2)}%)</>}
+        {pocket.return_pending && <> (TWR w obliczaniu…)</>}
       </Typography>
     </Box>
   );

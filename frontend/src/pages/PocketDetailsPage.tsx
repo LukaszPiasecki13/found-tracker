@@ -186,7 +186,12 @@ const PocketDetailsPage: React.FC = () => {
                 </Typography>
                 <Tooltip title="Zwrot ważony czasem: nie zależy od momentu wpłat i wypłat">
                   <Typography variant="caption" color="text.secondary" display="block">
-                    Zwrot (TWR): {totalReturnPct === null ? '—' : `${totalReturnPct.toFixed(2)}%`}
+                    Zwrot (TWR):{' '}
+                    {totalReturnPct !== null
+                      ? `${totalReturnPct.toFixed(2)}%`
+                      : pocket.return_pending
+                        ? 'w obliczaniu…'
+                        : '—'}
                   </Typography>
                 </Tooltip>
               </>
