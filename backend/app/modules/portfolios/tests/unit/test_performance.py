@@ -20,13 +20,33 @@ def test_growth_without_flows_compounds_the_index() -> None:
     assert twr_index(value, net_deposits).tolist() == pytest.approx([1.0, 1.1, 0.99])
 
 
-def test_a_deposit_day_keeps_only_the_gain_of_the_day() -> None:
-    # Day 2: value 100 -> 220 with a 100 deposit: the gain of 20 on 100 is 20%,
-    # not the 120% a deposit would show.
+def test_a_deposit_counts_from_the_start_of_its_day() -> None:
+    # Day 2: value 100 -> 220 with a 100 deposit. The deposit works all day (ADR-0004,
+    # inflow at the start of the day): 220 / (100 + 100) = +10%, not the 120% a
+    # deposit would show.
     value = np.array([100.0, 220.0])
     net_deposits = np.array([100.0, 200.0])
 
-    assert twr_index(value, net_deposits).tolist() == pytest.approx([1.0, 1.2])
+    assert twr_index(value, net_deposits).tolist() == pytest.approx([1.0, 1.1])
+
+
+def test_a_withdrawal_counts_to_the_end_of_its_day() -> None:
+    # Value 100 -> 60 after a 50 withdrawal: (60 + 50) / 100 = +10%.
+    value = np.array([100.0, 60.0])
+    net_deposits = np.array([100.0, 50.0])
+
+    assert twr_index(value, net_deposits).tolist() == pytest.approx([1.0, 1.1])
+
+
+def test_a_day_without_a_positive_base_restarts_the_index() -> None:
+    # Everything is withdrawn and a new deposit comes later: the days with no base
+    # count as 0% and the index goes on from where it was.
+    value = np.array([100.0, 0.0, 0.0, 50.0, 55.0])
+    net_deposits = np.array([100.0, 0.0, 0.0, 50.0, 50.0])
+
+    assert twr_index(value, net_deposits).tolist() == pytest.approx(
+        [1.0, 1.0, 1.0, 1.0, 1.1]
+    )
 
 
 def test_drawdown_is_percent_below_the_running_peak() -> None:

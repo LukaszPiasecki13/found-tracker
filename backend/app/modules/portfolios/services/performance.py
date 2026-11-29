@@ -6,9 +6,11 @@ is held and the cumulative net deposits. Net deposits move only on the days mone
 moves, so a day's flow is the change of the net deposits. The currency effects are
 in the value, so they count as return and as profit.
 
-- `twr_index`: the time-weighted index, 1 on the first day. A day's return is the
-  value change less that day's flow, over yesterday's value; a day that starts
-  with no value counts as zero. Money flows do not move it.
+- `twr_index`: the time-weighted index, 1 on the first day, in the Portfolio
+  Performance convention of ADR-0004 (the same as the portfolio's own return): a
+  day's `1 + r` is `(value + outflow) / (yesterday's value + inflow)`, money paid in
+  counting from the start of the day and money paid out from its end, a day's flows
+  netted; a day whose denominator is not positive counts as zero. Flows do not move it.
 - `drawdown`: the percent the index sits below its running peak (0 at a peak).
 - `xirr`: the annual money-weighted return in percent, for each day from the
   first flow to that day. It is the rate at which the flows, paid in on their own
@@ -38,11 +40,12 @@ def twr_index(value: Series, net_deposits: Series) -> Series:
     """The time-weighted index: each day's return compounded from 1."""
     previous = np.concatenate(([0.0], value[:-1]))
     flows = _flows(net_deposits)
+    inflow = np.maximum(flows, 0.0)
+    outflow = np.maximum(-flows, 0.0)
+    base = previous + inflow
     daily = np.zeros_like(value)
-    started = previous > 0
-    daily[started] = (value[started] - previous[started] - flows[started]) / previous[
-        started
-    ]
+    started = base > 0
+    daily[started] = (value[started] + outflow[started]) / base[started] - 1.0
     return np.cumprod(1.0 + daily, dtype=np.float64)
 
 
