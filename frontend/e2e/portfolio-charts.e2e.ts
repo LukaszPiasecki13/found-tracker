@@ -1270,10 +1270,6 @@ test.describe('PocketChartsPage', () => {
     api,
     appPage,
   }) => {
-    test.fail(
-      true,
-      'Open (B): the Zwrot (%) chart plots profit over net deposits, not the TWR of ADR-0004 (the subtitle says so).'
-    );
     const scenario = await createScenario(api, mainLegs());
     const body = await fetchVectors(api, scenario, scenario.start, todayUtc());
     await openCharts(appPage, scenario.name);

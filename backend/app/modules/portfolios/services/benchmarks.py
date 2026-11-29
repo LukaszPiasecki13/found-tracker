@@ -14,7 +14,12 @@ from app.modules.assets.exceptions import RateMissingError
 from app.modules.assets.models.assets import Asset
 from app.modules.assets.services.assets import AssetService
 from app.modules.assets.services.prices import PriceService
-from app.modules.portfolios.exceptions import PriceDataMissingError
+from app.modules.portfolios.exceptions import (
+    PriceDataMissingError,
+)
+from app.modules.portfolios.exceptions import (
+    RateMissingError as PortfolioRateMissingError,
+)
 from app.modules.portfolios.services.series import (
     LOOKBACK_DAYS,
     Vector,
@@ -65,7 +70,7 @@ def benchmark_vectors(
             vector = _benchmark(
                 ticker, assets, prices, (start, end, length), rate_vector, backfill
             )
-        except PriceDataMissingError, RateMissingError:
+        except PriceDataMissingError, RateMissingError, PortfolioRateMissingError:
             logger.warning(
                 "Benchmark %s data unavailable for this range; skipping",
                 ticker,

@@ -946,10 +946,6 @@ test.describe('GET /portfolios/currency-split', () => {
   test('a portfolio whose currency has no rate (XTS, never quoted) is RATE_MISSING, in the split and in the vectors', async ({
     api,
   }) => {
-    test.fail(
-      true,
-      'Open (B): the split answers 404 RATE_MISSING, but account-vectors answers 502 PRICE_DATA_MISSING for the same portfolio.'
-    );
     const anchor = mondayBefore(35);
     await createScenario(api, anchor, [spec(0)]);
     const yen = await api.createPortfolio(uniqueName('Yen'), 'XTS');
@@ -1044,7 +1040,6 @@ test.describe('/account/charts', () => {
   test('line chart legend and tooltip show account value and net deposits for the picked range', async ({
     api,
     appPage,
-    consoleErrors,
   }) => {
     const anchor = mondayBefore(35);
     const end = addDays(anchor, 27);
@@ -1088,15 +1083,13 @@ test.describe('/account/charts', () => {
     );
     const returnTip = await hoverLastPoint(card(appPage, 'Zwrot (%)'));
     expect(normalize((await returnTip.textContent()) ?? '')).toContain(
-      `Zwrot : ${plNumber((at(expected.profit, 27) / at(expected.netDeposits, 27)) * 100)}`
+      // The return is the time-weighted one (ADR-0004), as on the portfolio card.
+      `Zwrot : ${plNumber((at(expected.twr, 27) - 1) * 100)}%`
     );
     const drawdownTip = await hoverLastPoint(card(appPage, 'Drawdown (%)'));
     expect(normalize((await drawdownTip.textContent()) ?? '')).toContain(
       `Drawdown : ${plNumber(at(expected.drawdown, 27))}`
     );
-    // The 404 console error is the page's currency-split request failing for the EUR
-    // portfolio (reported separately by the currency-split tests).
-    consoleErrors.splice(0);
   });
 
   test('area chart stacks one series per asset class with the class names in the legend', async ({

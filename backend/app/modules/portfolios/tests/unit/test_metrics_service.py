@@ -24,6 +24,9 @@ from app.modules.portfolios.exceptions import (
     PriceDataMissingError,
     UnsupportedIntervalError,
 )
+from app.modules.portfolios.exceptions import (
+    RateMissingError as PortfolioRateMissingError,
+)
 from app.modules.portfolios.schemas.metrics import PortfolioVectorsQuery
 from app.modules.portfolios.services.metrics import MetricsService
 from app.modules.portfolios.services.vectors import VectorCalculator
@@ -738,12 +741,13 @@ def test_a_currency_pair_without_any_rate_fails_the_vector(
         ),
     ]
 
-    with pytest.raises(PriceDataMissingError) as exc_info:
+    with pytest.raises(PortfolioRateMissingError) as exc_info:
         _service(operation_repo, operations, prices).portfolio_vectors(
             1, _query('["assets"]', start="2025-01-01", end="2025-01-03")
         )
 
-    assert exc_info.value.code == "PRICE_DATA_MISSING"
+    # The same error as the split and the cross-rate endpoint give: 404 RATE_MISSING.
+    assert exc_info.value.code == "RATE_MISSING"
 
 
 def test_portfolios_in_different_base_currencies_cannot_be_charted_together(

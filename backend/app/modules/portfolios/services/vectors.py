@@ -46,7 +46,7 @@ from itertools import groupby
 
 import numpy as np
 
-from app.modules.assets.exceptions import RateMissingError
+from app.modules.assets.exceptions import RateMissingError as AssetRateMissingError
 from app.modules.assets.models.assets import Asset
 from app.modules.assets.services.assets import AssetService
 from app.modules.assets.services.fx_rates import FxRateService
@@ -55,6 +55,7 @@ from app.modules.assets.services.prices import PriceService
 from app.modules.portfolios.domain import OperationType
 from app.modules.portfolios.exceptions import (
     PriceDataMissingError,
+    RateMissingError,
 )
 from app.modules.portfolios.models import Operation
 from app.modules.portfolios.services.benchmarks import benchmark_vectors
@@ -253,7 +254,7 @@ class VectorCalculator:
     def rate_vector(self, currency: str, target: str | None = None) -> Vector:
         """Units of `target` (the base currency by default) per one unit of
         `currency`, day by day. A currency already in `target` needs no rate and
-        no lookup."""
+        no lookup. Raises RateMissingError when the pair has no rate at all."""
         target = target or self._base
         if currency == target:
             return np.ones(self.length, dtype=float)
@@ -261,11 +262,15 @@ class VectorCalculator:
         cached = self._rates.get(key)
         if cached is not None:
             return cached
-        vector = self._daily_series(
-            f"{currency}{target}",
-            self._stored_rates(currency, target),
-            lambda: self._current_rate(currency, target),
-        )
+        try:
+            vector = self._daily_series(
+                f"{currency}{target}",
+                self._stored_rates(currency, target),
+                lambda: self._current_rate(currency, target),
+            )
+        except PriceDataMissingError as err:
+            # No rate at all for the pair: the same error every endpoint gives.
+            raise RateMissingError from err
         self._rates[key] = vector
         return vector
 
@@ -290,7 +295,7 @@ class VectorCalculator:
         """Decision DEC-14 for rates: the stored rate while fresh, else the provider."""
         try:
             quote = self._fx.get_rate(currency, target, self._end.date())
-        except RateMissingError:
+        except AssetRateMissingError:
             quote = None
         if quote is not None and not quote.stale:
             return quote.rate

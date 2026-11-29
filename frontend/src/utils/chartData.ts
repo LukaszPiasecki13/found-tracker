@@ -4,7 +4,7 @@
  * A missing value is null (a gap in the line), never 0.
  */
 import type { PocketVectorsResponse } from '../types/api';
-import { dropZeroSeries, returnPercent } from './portfolioSeries';
+import { dropZeroSeries } from './portfolioSeries';
 
 export type ChartValue = number | null;
 export type ChartRow = { date: string } & Record<string, string | ChartValue>;
@@ -26,10 +26,14 @@ export function buildTimeSeries(vectors: PocketVectorsResponse | undefined): Cha
   }));
 }
 
-/** Profit over net deposits in percent; days without positive deposits are gaps. */
+/**
+ * Cumulative return in percent: the time-weighted index of the range (1.0 = its start)
+ * as a percent, the same return (ADR-0004) the portfolio card, the list and the
+ * comparison show - not the profit over deposits, which depends on when money came in.
+ */
 export function buildReturnSeries(vectors: PocketVectorsResponse | undefined): ChartRow[] {
-  if (!vectors?.date || !vectors.profit_vector || !vectors.net_deposits_vector) return [];
-  const percents = returnPercent(vectors.profit_vector, vectors.net_deposits_vector);
+  if (!vectors?.date || !vectors.twr_index_vector) return [];
+  const percents = indexToPercent(vectors.twr_index_vector);
   return vectors.date.map((date, i) => ({ date, return_percent: percents[i] ?? null }));
 }
 

@@ -274,7 +274,7 @@ const PocketChartsPage: React.FC = () => {
         <Grid size={{ xs: 12, md: 6 }}>
           <LineChartCard
             title="Zwrot (%)"
-            subtitle="Zwrot z inwestycji w stosunku do wpłat"
+            subtitle="Skumulowany zwrot ważony czasem (TWR) od początku zakresu: nie zależy od momentu wpłat"
             data={returnPercentData}
             dataKeys={['return_percent']}
             labels={{ return_percent: 'Zwrot' }}
