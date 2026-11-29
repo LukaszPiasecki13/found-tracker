@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Box,
   Typography,
@@ -48,37 +48,37 @@ const toggle = (list: string[], item: string, max: number): string[] => {
 };
 
 const PocketComparisonPage: React.FC = () => {
-  // The range, the portfolios and the benchmarks live in the URL (`from`, `to`, `p`, `b`),
-  // so a reload or a shared link shows the same comparison. Portfolios are keyed by name,
-  // which may hold any character, hence one repeated `p` parameter per portfolio.
+  // The range, the portfolios and the benchmarks are mirrored in the URL (`from`, `to`, `p`,
+  // `b`), so a reload or a shared link shows the same comparison. The state is local so a
+  // checkbox answers at once; portfolios are keyed by name, which may hold any character,
+  // hence one repeated `p` parameter per portfolio.
   const [searchParams, setSearchParams] = useSearchParams();
-  const defaults = useMemo(
-    () => ({
-      start: dayjs().subtract(1, 'year').format('YYYY-MM-DD'),
-      end: dayjs().format('YYYY-MM-DD'),
-    }),
-    []
+  const [startDate, setStartDate] = useState(
+    () => searchParams.get('from') ?? dayjs().subtract(1, 'year').format('YYYY-MM-DD')
   );
-  const startDate = searchParams.get('from') ?? defaults.start;
-  const endDate = searchParams.get('to') ?? defaults.end;
-  const selectedNames = searchParams.getAll('p');
-  const selectedBenchmarks = searchParams.getAll('b').filter((key) => key in BENCHMARKS);
+  const [endDate, setEndDate] = useState(
+    () => searchParams.get('to') ?? dayjs().format('YYYY-MM-DD')
+  );
+  const [selectedNames, setSelectedNames] = useState<string[]>(() => searchParams.getAll('p'));
+  const [selectedBenchmarks, setSelectedBenchmarks] = useState<string[]>(() =>
+    searchParams.getAll('b').filter((key) => key in BENCHMARKS)
+  );
 
-  const updateParams = (change: (params: URLSearchParams) => void) =>
+  useEffect(() => {
     setSearchParams(
       (previous) => {
         const next = new URLSearchParams(previous);
-        change(next);
+        next.set('from', startDate);
+        next.set('to', endDate);
+        next.delete('p');
+        selectedNames.forEach((name) => next.append('p', name));
+        next.delete('b');
+        selectedBenchmarks.forEach((key) => next.append('b', key));
         return next;
       },
       { replace: true }
     );
-  const toggleParam = (key: 'p' | 'b', item: string, max: number) =>
-    updateParams((params) => {
-      const toggled = toggle(params.getAll(key), item, max);
-      params.delete(key);
-      toggled.forEach((value) => params.append(key, value));
-    });
+  }, [startDate, endDate, selectedNames, selectedBenchmarks, setSearchParams]);
 
   const { data: pockets, isLoading: pocketsLoading, error: pocketsError, refetch } = usePockets();
 
@@ -209,10 +209,8 @@ const PocketComparisonPage: React.FC = () => {
           startDate={startDate}
           endDate={endDate}
           onDateChange={(start, end) => {
-            updateParams((params) => {
-              params.set('from', start);
-              params.set('to', end);
-            });
+            setStartDate(start);
+            setEndDate(end);
           }}
         />
       </Box>
@@ -231,7 +229,9 @@ const PocketComparisonPage: React.FC = () => {
                 control={
                   <Checkbox
                     checked={isSelected}
-                    onChange={() => toggleParam('p', pocket.name, MAX_POCKETS)}
+                    onChange={() =>
+                      setSelectedNames((prev) => toggle(prev, pocket.name, MAX_POCKETS))
+                    }
                     disabled={!isSelected && selectedNames.length >= MAX_POCKETS}
                     sx={{ color, '&.Mui-checked': { color } }}
                   />
@@ -256,7 +256,9 @@ const PocketComparisonPage: React.FC = () => {
                 control={
                   <Checkbox
                     checked={isSelected}
-                    onChange={() => toggleParam('b', key, MAX_BENCHMARKS)}
+                    onChange={() =>
+                      setSelectedBenchmarks((prev) => toggle(prev, key, MAX_BENCHMARKS))
+                    }
                     disabled={!isSelected && selectedBenchmarks.length >= MAX_BENCHMARKS}
                   />
                 }
