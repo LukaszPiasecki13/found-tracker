@@ -42,6 +42,11 @@ class PortfolioRepository(SQLRepository):
             stmt = stmt.where(Portfolio.name == name)
         return list(self.session.execute(stmt).unique().scalars())
 
+    def list_ids(self) -> list[tuple[int, int]]:
+        """`(portfolio id, owner id)` of every portfolio, for a job over all of them."""
+        stmt = select(Portfolio.id, Portfolio.owner_id).order_by(Portfolio.id)
+        return [(row[0], row[1]) for row in self.session.execute(stmt).all()]
+
     def find_owned(self, portfolio_id: int, owner_id: int) -> Portfolio | None:
         """The owner's portfolio with this id; `None` also for another owner's."""
         stmt = _owned_with_holdings().where(

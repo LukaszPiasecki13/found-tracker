@@ -13,6 +13,11 @@ portfolio). A percentage of zero is zero.
 The asset-currency view (market value, profit and price change in the asset's
 own currency) needs no rate and is filled even when `rate_missing` (DEC-6). The
 PLN profit splits into a price effect and an FX effect that sum to it (DEC-4).
+
+The cost of a position is the cost still left in its FIFO lots (business ADR-0002),
+the lots' own FX rates included; `average_buy_price` is shown, never used for the
+profit. A row stored before the lots existed has no cost yet and is valued at its
+average until the next rebuild of its portfolio.
 """
 
 from collections.abc import Mapping, Sequence
@@ -95,29 +100,48 @@ def _rate_into_base(
     return fx_rates.get((holding.asset.currency_id, base_currency_id))
 
 
+def _cost(holding: HoldingLike) -> tuple[Decimal, Decimal]:
+    """What the position cost: in the asset's currency and in the portfolio's. The
+    open lots' cost (ADR-0002); the average for a row that predates the lots."""
+    cost = getattr(holding, "cost_basis", None)
+    cost_in_portfolio = getattr(holding, "cost_basis_in_portfolio", None)
+    if cost is None or cost_in_portfolio is None:
+        cost = holding.quantity * holding.average_buy_price
+        cost_in_portfolio = cost * holding.average_fx_rate
+    return cost, cost_in_portfolio
+
+
 def _fx_split(
-    holding: HoldingLike, base_currency_id: int, rate: Decimal, unrealized: Decimal
+    holding: HoldingLike,
+    base_currency_id: int,
+    rate: Decimal,
+    unrealized: Decimal,
+    cost: tuple[Decimal, Decimal],
 ) -> tuple[Decimal, Decimal]:
     """(price effect, FX effect) in the portfolio's currency; they sum to
     `unrealized`. The price effect is valued at the current rate; the FX effect
-    applies the rate move to the cost paid at the average buy rate. In the base
+    applies the rate move to the cost paid at the lots' own rates. In the base
     currency there is no FX effect, so the whole profit is the price effect."""
     if holding.asset.currency_id == base_currency_id:
         return unrealized, _ZERO
-    average = holding.average_buy_price
+    cost_basis, cost_in_portfolio = cost
+    if holding.quantity == _ZERO or cost_basis == _ZERO:
+        return unrealized, _ZERO
+    average = cost_basis / holding.quantity
+    average_fx = cost_in_portfolio / cost_basis
     price_effect = holding.quantity * (holding.asset.current_price - average) * rate
-    fx_effect = holding.quantity * average * (rate - holding.average_fx_rate)
+    fx_effect = holding.quantity * average * (rate - average_fx)
     return price_effect, fx_effect
 
 
 def _value_holding(
     holding: HoldingLike, base_currency_id: int, fx_rates: FxMap
 ) -> PositionValuation:
-    cost_basis = holding.quantity * holding.average_buy_price
-    cost_in_portfolio = cost_basis * holding.average_fx_rate
+    cost = _cost(holding)
+    cost_basis, cost_in_portfolio = cost
     price = holding.asset.current_price
     asset_value = holding.quantity * price
-    asset_unrealized = holding.quantity * (price - holding.average_buy_price)
+    asset_unrealized = asset_value - cost_basis
     change = _price_change_pct(price, holding.average_buy_price)
     rate = _rate_into_base(holding, base_currency_id, fx_rates)
     if rate is None:
@@ -138,7 +162,9 @@ def _value_holding(
     if price == _ZERO:
         price_effect, fx_effect = None, None
     else:
-        price_effect, fx_effect = _fx_split(holding, base_currency_id, rate, unrealized)
+        price_effect, fx_effect = _fx_split(
+            holding, base_currency_id, rate, unrealized, cost
+        )
     return PositionValuation(
         cost_basis=cost_basis,
         cost_basis_in_portfolio_currency=cost_in_portfolio,

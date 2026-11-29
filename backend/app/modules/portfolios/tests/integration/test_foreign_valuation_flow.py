@@ -1,12 +1,16 @@
 """Valuation of foreign positions end to end: real HTTP, real database, faked
 market data (E0.1).
 
-Rates are the "USD per one unit" values `assets` stores. They are set on the
-seeded currencies inside the test transaction, which is rolled back afterwards.
+Rates are the "USD per one unit" values `assets` stores. They are recorded as
+today's manual rate to USD in the rate history, which alone says whether a
+currency has a rate (ADR-0015), inside the test transaction, which is rolled
+back afterwards. A currency left at the column default of 1 has no rate.
 """
 
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from decimal import Decimal
+from functools import partial
 from typing import Any
 
 import pytest
@@ -15,6 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.conftest import IntegrationData
+from app.modules.assets import entrypoints as assets_entrypoints
 from app.modules.assets import wiring as assets_wiring
 from app.modules.assets.models import Asset, AssetClass, Currency
 from app.modules.assets.tests.fakes import FakeMarketDataProvider, make_quote
@@ -22,10 +27,22 @@ from app.modules.assets.tests.fakes import FakeMarketDataProvider, make_quote
 D = Decimal
 
 
-@pytest.fixture
-def fake_provider(monkeypatch: pytest.MonkeyPatch) -> FakeMarketDataProvider:
+@pytest.fixture(autouse=True)
+def fake_provider(
+    monkeypatch: pytest.MonkeyPatch, integration_session: Session
+) -> FakeMarketDataProvider:
+    """No test here reaches the network or writes outside its transaction: the
+    day's refresh a read endpoint starts in the background runs against the fake
+    provider and the test session, not the default session scope."""
     provider = FakeMarketDataProvider()
     monkeypatch.setattr(assets_wiring, "build_market_data_provider", lambda: provider)
+    daily_refresh = assets_entrypoints.daily_refresh
+    test_scope = partial(nullcontext, integration_session)
+    monkeypatch.setattr(
+        assets_entrypoints,
+        "daily_refresh",
+        lambda scope=None: daily_refresh(test_scope),
+    )
     return provider
 
 
@@ -33,13 +50,23 @@ def _when(day: int) -> str:
     return datetime(2025, 1, day, 12, tzinfo=UTC).isoformat()
 
 
-def _currency(session: Session, code: str, rate: str) -> Currency:
+def _currency(
+    session: Session, code: str, rate: str, *, quoted: bool = True
+) -> Currency:
+    """The currency `code` with `rate` USD per one unit; `quoted=False` leaves it
+    without a rate history, like a currency the provider never quoted."""
     currency = session.scalar(select(Currency).where(Currency.code == code))
     if currency is None:
         currency = Currency(code=code, exchange_rate=D(rate))
         session.add(currency)
     currency.exchange_rate = D(rate)
     session.flush()
+    usd = session.scalar(select(Currency).where(Currency.code == "USD"))
+    if quoted and usd is not None and usd.id != currency.id:
+        assets_wiring.build_fx_rate_service(session).record_manual_rate_to_base(
+            currency, D(rate)
+        )
+        session.flush()
     return currency
 
 
@@ -232,15 +259,15 @@ def test_a_currency_without_a_rate_leaves_the_portfolio_unvalued_not_wrong(
     auth_headers: dict[str, str],
 ) -> None:
     pln = _currency(integration_session, "PLN", "0.25")
-    gbp = _currency(integration_session, "GBP", "1")  # the column default: no quote
+    xts = _currency(integration_session, "XTS", "1", quoted=False)
     pln_asset = _asset(integration_session, integration_data, "pln", pln, "60")
-    gbp_asset = _asset(integration_session, integration_data, "gbp", gbp, "2.5")
+    xts_asset = _asset(integration_session, integration_data, "xts", xts, "2.5")
     api = Api(integration_client, auth_headers)
     name = integration_data.value("missing")
     portfolio_id = api.create_portfolio(name, pln)
     api.deposit(portfolio_id, 1000)
     api.buy(portfolio_id, pln_asset, quantity=5, price=50, fx_rate=1)
-    api.buy(portfolio_id, gbp_asset, quantity=10, price=2, fx_rate=5)
+    api.buy(portfolio_id, xts_asset, quantity=10, price=2, fx_rate=5)
 
     detail = api.detail(portfolio_id)
 
@@ -251,7 +278,7 @@ def test_a_currency_without_a_rate_leaves_the_portfolio_unvalued_not_wrong(
     assert detail["total_return_pct"] is None
     assert detail["cash_balance"] == 650  # 1 000 - 250 - 100
     by_asset = {p["asset_id"]: p for p in detail["positions"]}
-    unpriced = by_asset[gbp_asset.id]
+    unpriced = by_asset[xts_asset.id]
     assert unpriced["rate_missing"] is True
     assert unpriced["market_value"] is None
     assert unpriced["cost_basis"] == 20
@@ -271,7 +298,7 @@ def test_fx_rate_endpoint_composes_cross_rates_from_stored_ones(
     _currency(integration_session, "USD", "1")
     _currency(integration_session, "EUR", "1.08")
     _currency(integration_session, "PLN", "0.25")
-    _currency(integration_session, "GBP", "1")  # the column default: no quote
+    _currency(integration_session, "XTS", "1", quoted=False)
 
     def get(source: str, target: str) -> Any:
         return integration_client.get(
@@ -289,5 +316,5 @@ def test_fx_rate_endpoint_composes_cross_rates_from_stored_ones(
         "via": "cross",
     }
     assert get("USD", "PLN").json()["rate"] == 4
-    assert get("GBP", "PLN").json()["code"] == "RATE_MISSING"
+    assert get("XTS", "PLN").json()["code"] == "RATE_MISSING"
     assert get("XXX", "PLN").json()["code"] == "CURRENCY_NOT_FOUND"

@@ -70,9 +70,11 @@ export const sliceLabelPosition = ({
   };
 };
 
-/** Tooltip value: two decimals and the currency; a gap (null) is "—", not 0. */
-export const tooltipValue = (value: unknown, currency?: string): string => {
+/** Tooltip value: two decimals and the currency, or a percent sign when `percent` is set;
+ *  a gap (null) is "—", not 0. */
+export const tooltipValue = (value: unknown, currency?: string, percent = false): string => {
   if (typeof value !== 'number' || !Number.isFinite(value)) return NO_VALUE;
   const formatted = formatNumber(value, 2);
+  if (percent) return `${formatted}%`;
   return currency ? `${formatted} ${currency}` : formatted;
 };

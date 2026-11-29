@@ -42,3 +42,6 @@ __pycache__/
 
 # Pipeline artifacts
 /.tmp/
+
+# Project virtualenv (CLAUDE.md: never committed)
+/.venv/

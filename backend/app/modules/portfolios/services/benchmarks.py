@@ -8,14 +8,29 @@ from datetime import date, timedelta
 
 import numpy as np
 
+from app.core.market_data import MarketDataUnavailableError
 from app.modules.assets.constants import BENCHMARK_KEYS, INDEX_ASSET_TYPE
 from app.modules.assets.exceptions import RateMissingError
+from app.modules.assets.models.assets import Asset
 from app.modules.assets.services.assets import AssetService
 from app.modules.assets.services.prices import PriceService
-from app.modules.portfolios.exceptions import PriceDataMissingError
-from app.modules.portfolios.services.series import Vector, filled_series
+from app.modules.portfolios.exceptions import (
+    PriceDataMissingError,
+)
+from app.modules.portfolios.exceptions import (
+    RateMissingError as PortfolioRateMissingError,
+)
+from app.modules.portfolios.services.series import (
+    LOOKBACK_DAYS,
+    Vector,
+    carried_into,
+    filled_series,
+    reaches,
+)
 
 logger = logging.getLogger(__name__)
+
+type Backfill = Callable[[Asset, date, date], None]
 
 
 def requested_benchmarks(raw: str | None) -> list[str]:
@@ -41,16 +56,21 @@ def benchmark_vectors(
     end: date,
     length: int,
     rate_vector: Callable[[str], Vector],
+    backfill: Backfill | None = None,
 ) -> dict[str, Vector]:
     """`name -> vector` of each requested benchmark (e.g. `{"sp500": [...]}`)
     over the `length` days from `start`. A benchmark without a stored index
-    asset, without prices in the range or without a rate is skipped (logged)."""
+    asset, without prices in the range or without a rate is skipped (logged).
+    `backfill(asset, start, end)` stores the provider's closes when the stored
+    history does not reach the range."""
     vectors: dict[str, Vector] = {}
     for key in requested_benchmarks(raw_request):
         ticker = BENCHMARK_KEYS[key]
         try:
-            vector = _benchmark(ticker, assets, prices, start, end, length, rate_vector)
-        except PriceDataMissingError, RateMissingError:
+            vector = _benchmark(
+                ticker, assets, prices, (start, end, length), rate_vector, backfill
+            )
+        except PriceDataMissingError, RateMissingError, PortfolioRateMissingError:
             logger.warning(
                 "Benchmark %s data unavailable for this range; skipping",
                 ticker,
@@ -66,17 +86,31 @@ def _benchmark(
     ticker: str,
     assets: AssetService,
     prices: PriceService,
-    start: date,
-    end: date,
-    length: int,
+    window: tuple[date, date, int],
     rate_vector: Callable[[str], Vector],
+    backfill: Backfill | None,
 ) -> Vector | None:
+    start, end, length = window
     # Through the assets service, never its repository (ADR-0006).
     asset = assets.find_by_ticker(ticker)
     if asset is None or asset.asset_type != INDEX_ASSET_TYPE:
         return None
-    history = prices.series(asset.id, from_date=start, to_date=end)
-    if not history.items:
+    first = start - timedelta(days=LOOKBACK_DAYS)
+    history = prices.series(asset.id, from_date=first, to_date=end)
+    if backfill is not None and not reaches(
+        (item.day for item in history.items), start, start
+    ):
+        try:
+            backfill(asset, first, end + timedelta(days=1))
+        except MarketDataUnavailableError:
+            logger.warning("Benchmark %s history unavailable; using stored", ticker)
+        else:
+            history = prices.series(asset.id, from_date=first, to_date=end)
+    stored_days = [item.day for item in history.items]
+    if (
+        not any(day >= start for day in stored_days)
+        and carried_into(stored_days, start) is None
+    ):
         logger.warning(
             "Benchmark %s has no price history for %s..%s; skipping",
             ticker,
@@ -89,9 +123,20 @@ def _benchmark(
     for offset in range(length):
         value = closes.get(start + timedelta(days=offset))
         values.append(float(value) if value is not None else None)
+    if values[0] is None:
+        carried = carried_into(closes, start)
+        if carried is not None:
+            values[0] = float(closes[carried])
     filled = filled_series(values, ticker)
     if filled[0] == 0:
         logger.warning("Benchmark %s has a zero price at range start; skipping", ticker)
         return None
     normalized = np.array([value / filled[0] for value in filled], dtype=float)
-    return normalized * rate_vector(asset.currency.code)
+    # The index in the portfolio's currency is `close * rate`; normalizing that product
+    # (not the close alone) keeps day 0 at 1.0 whatever the rate on that day is.
+    rates = rate_vector(asset.currency.code)
+    if rates[0] == 0:
+        logger.warning("Benchmark %s has a zero rate at range start; skipping", ticker)
+        return None
+    converted: Vector = normalized * rates / rates[0]
+    return converted

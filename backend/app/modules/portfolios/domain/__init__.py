@@ -39,6 +39,8 @@ from app.modules.portfolios.domain.errors import (
 )
 from app.modules.portfolios.domain.ledger import (
     LedgerState,
+    Lot,
+    LotConsumption,
     OperationInput,
     PortfolioLedger,
     PositionState,
@@ -80,6 +82,8 @@ __all__ = [
     "InsufficientQuantityError",
     "InvalidOperationError",
     "LedgerState",
+    "Lot",
+    "LotConsumption",
     "MissingPriceError",
     "OperationInput",
     "OperationType",

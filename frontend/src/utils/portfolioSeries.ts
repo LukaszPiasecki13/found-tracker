@@ -44,21 +44,3 @@ export function pieSlices(
 
   return slices;
 }
-
-/**
- * Return percentage from profit and net deposits, per day.
- * A day with deposits <= 0 or without a matching deposit value is null (a gap in
- * the chart). Vectors of different lengths never throw: one malformed answer must not
- * take the whole page down.
- *
- * @param profit - Array of profit values
- * @param deposits - Array of net deposit values
- * @returns Array of return percentages, as long as `profit`
- */
-export function returnPercent(profit: number[], deposits: number[]): (number | null)[] {
-  return profit.map((p, idx) => {
-    const d = deposits[idx];
-    if (d == null || d <= 0 || p == null) return null;
-    return (p / d) * 100;
-  });
-}

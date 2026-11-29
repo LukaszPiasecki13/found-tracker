@@ -138,13 +138,14 @@ const AccountChartsPage: React.FC = () => {
         <Grid size={{ xs: 12, md: 6 }}>
           <LineChartCard
             title="Zwrot (%)"
-            subtitle="Zwrot konta w stosunku do wpłat netto"
+            subtitle="Skumulowany zwrot ważony czasem (TWR) od początku zakresu: nie zależy od momentu wpłat"
             data={returnPercentData}
             dataKeys={['return_percent']}
             labels={{ return_percent: 'Zwrot' }}
             colors={['#00838f']}
             loading={isLoading}
             error={errorMessage}
+            percent
             yAxisFormatter={formatAxisPercent}
             showReferenceLine
           />
@@ -160,6 +161,7 @@ const AccountChartsPage: React.FC = () => {
             colors={['#6a1b9a']}
             loading={isLoading}
             error={errorMessage}
+            percent
             yAxisFormatter={formatAxisPercent}
             showReferenceLine
           />
@@ -175,6 +177,7 @@ const AccountChartsPage: React.FC = () => {
             colors={['#c62828']}
             loading={isLoading}
             error={errorMessage}
+            percent
             yAxisFormatter={formatAxisPercent}
           />
         </Grid>

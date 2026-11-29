@@ -29,6 +29,8 @@ interface LineChartCardProps {
   yAxisFormatter?: (value: number) => string;
   showReferenceLine?: boolean; // line at y=0
   currency?: string; // currency code (e.g., 'PLN')
+  /** The values are percents: the tooltip shows a percent sign. */
+  percent?: boolean;
   /** Dashed lines for these keys (benchmarks next to portfolios). */
   dashedKeys?: string[];
 }
@@ -46,9 +48,17 @@ const LineChartCard: React.FC<LineChartCardProps> = ({
   yAxisFormatter = formatCompact,
   showReferenceLine = false,
   currency,
+  percent = false,
   dashedKeys = [],
 }) => (
-  <ChartCard title={title} subtitle={subtitle} loading={loading} error={error} height={height}>
+  <ChartCard
+    title={title}
+    subtitle={subtitle}
+    loading={loading}
+    // A chart without a single point (an empty portfolio) says so instead of drawing axes.
+    error={error ?? (data.length === 0 ? 'Brak danych' : null)}
+    height={height}
+  >
     <ResponsiveContainer width="100%" height="100%">
       <LineChart data={[...data]} margin={{ top: 5, right: 10, left: 0, bottom: 5 }}>
         <CartesianGrid strokeDasharray="3 3" stroke={GRID_STROKE} />
@@ -69,7 +79,7 @@ const LineChartCard: React.FC<LineChartCardProps> = ({
           }
         />
         <Tooltip
-          formatter={(value: unknown) => tooltipValue(value, currency)}
+          formatter={(value: unknown) => tooltipValue(value, currency, percent)}
           labelFormatter={(label: unknown) => (typeof label === 'string' ? formatDate(label) : '')}
         />
         {dataKeys.length > 1 && <Legend />}

@@ -19,6 +19,7 @@ from app.modules.portfolios.domain import (
 )
 from app.modules.portfolios.repositories.daily import DailyRepository
 from app.modules.portfolios.repositories.imports import ImportRepository
+from app.modules.portfolios.repositories.lots import LotRepository
 from app.modules.portfolios.repositories.operations import OperationRepository
 from app.modules.portfolios.repositories.portfolios import PortfolioRepository
 from app.modules.portfolios.repositories.positions import PositionRepository
@@ -76,6 +77,7 @@ def build_portfolio_service(session: Session) -> PortfolioService:
         build_portfolio_valuator(),
         build_fx_map_builder(session),
         build_snapshot_service(session),
+        LotRepository(session),
     )
 
 
@@ -95,6 +97,7 @@ def build_operation_service(session: Session) -> OperationService:
         OperationRepository(session),
         assets_wiring.build_asset_service(session),
         build_portfolio_ledger(),
+        LotRepository(session),
     )
 
 
@@ -147,5 +150,5 @@ def build_currency_split_service(session: Session) -> CurrencySplitService:
         PortfolioRepository(session),
         build_position_service(session),
         assets_wiring.build_currency_service(session),
-        assets_wiring.build_fx_rate_service(session),
+        build_fx_rate_service(session),
     )

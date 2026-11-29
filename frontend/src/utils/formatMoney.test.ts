@@ -8,6 +8,7 @@ import {
   formatMoney,
   formatNumber,
   formatPercent,
+  formatPlainPercent,
   formatQuantity,
 } from './formatMoney';
 
@@ -60,10 +61,16 @@ describe('number formatters', () => {
   });
 
   it('formatPercent shows the sign', () => {
-    expect(formatPercent(1.234)).toBe('+1.23%');
-    expect(formatPercent(-4.5)).toBe('-4.50%');
-    expect(formatPercent(0)).toBe('+0.00%');
+    expect(formatPercent(1.234)).toBe('+1,23%');
+    expect(formatPercent(-4.5)).toBe('-4,50%');
+    expect(formatPercent(0)).toBe('+0,00%');
     expect(formatPercent(null)).toBe(NO_VALUE);
+  });
+
+  it('formatPlainPercent uses a decimal comma and no sign', () => {
+    expect(formatPlainPercent(9.123)).toBe('9,12%');
+    expect(formatPlainPercent(42.85, 1)).toBe('42,9%');
+    expect(formatPlainPercent(null)).toBe(NO_VALUE);
   });
 
   it('formatCompact shortens axis values', () => {
@@ -74,7 +81,7 @@ describe('number formatters', () => {
   });
 
   it('formatAxisPercent leaves gaps empty', () => {
-    expect(formatAxisPercent(12.345)).toBe('12.3%');
+    expect(formatAxisPercent(12.345)).toBe('12,3%');
     expect(formatAxisPercent(null)).toBe('');
   });
 });

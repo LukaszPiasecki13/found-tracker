@@ -12,6 +12,7 @@ from app.modules.portfolios.domain import (
     InsufficientQuantityError,
     InvalidOperationError,
     LedgerState,
+    Lot,
     OperationInput,
     OperationType,
     PortfolioDomainError,
@@ -132,6 +133,7 @@ def test_first_buy_opens_a_position_with_the_fee_in_the_average_price(
             average_fx_rate=D("4"),
             total_fees=D("2"),
             total_dividends=D("0"),
+            lots=(Lot(None, ASSET, D("10"), D("10"), D("20.2"), D("4")),),
         ),
     )
 
@@ -443,7 +445,15 @@ def test_rebuild_reopened_position_starts_from_scratch(ledger: PortfolioLedger) 
     )
 
     assert state.positions == (
-        PositionState(ASSET, D("2"), D("30.25"), D("1"), D("0.5"), D("0")),
+        PositionState(
+            ASSET,
+            D("2"),
+            D("30.25"),
+            D("1"),
+            D("0.5"),
+            D("0"),
+            lots=(Lot(None, ASSET, D("2"), D("2"), D("30.25"), D("1")),),
+        ),
     )
 
 
@@ -639,3 +649,168 @@ def test_split_needs_a_positive_ratio(
         ledger.apply(state, split(ratio))
 
     assert exc_info.value.field == "ratio"
+
+
+# --- FIFO lots (business ADR-0002) ---
+
+
+def numbered(operation: OperationInput, operation_id: int) -> OperationInput:
+    return OperationInput(
+        operation.operation_type,
+        asset_id=operation.asset_id,
+        quantity=operation.quantity,
+        price=operation.price,
+        amount=operation.amount,
+        fee=operation.fee,
+        fx_rate=operation.fx_rate,
+        ratio=operation.ratio,
+        operation_id=operation_id,
+    )
+
+
+def golden_history() -> list[OperationInput]:
+    """ADR-0002 golden test: 10 at 100 + 5 fee, 10 at 120 + 5 fee, then 15 sold at 130
+    with a fee of 6 (net proceeds 1 944)."""
+    return [
+        deposit("5000"),
+        numbered(buy("10", "100", fee="5"), 1),
+        numbered(buy("10", "120", fee="5"), 2),
+        numbered(sell("15", "130", fee="6"), 3),
+    ]
+
+
+def test_the_golden_test_fifo_realizes_336_50_and_leaves_a_cost_of_602_50(
+    ledger: PortfolioLedger,
+) -> None:
+    state = ledger.rebuild(golden_history())
+
+    [position] = state.positions
+    assert position.quantity == D("5")
+    assert position.cost_basis == D("602.50")  # 5 shares of the second lot at 120.50
+    assert state.realized_profit_in_portfolio == D("336.50")
+    assert [c.cost for c in state.consumptions] == [D("1005.0"), D("602.5")]
+    assert [c.quantity for c in state.consumptions] == [D("10"), D("5")]
+    assert [c.open_operation_id for c in state.consumptions] == [1, 2]
+    assert {c.close_operation_id for c in state.consumptions} == {3}
+
+
+def test_a_sell_fee_is_spread_over_the_consumed_lots_by_quantity(
+    ledger: PortfolioLedger,
+) -> None:
+    state = ledger.rebuild(golden_history())
+
+    # 15 shares at 130 less a fee of 6: 10/15 and 5/15 of the fee.
+    assert [c.proceeds for c in state.consumptions] == [D("1296"), D("648")]
+    assert sum(c.proceeds for c in state.consumptions) == D("1944")
+
+
+def test_total_profit_does_not_depend_on_the_method(ledger: PortfolioLedger) -> None:
+    # Property of the ADR: realized + unrealized is the same with FIFO and with the
+    # moving average (the golden numbers: 336.50 + 47.50 = 286.50 + 97.50 = 384).
+    state = ledger.rebuild(golden_history())
+    [position] = state.positions
+    market_value = position.quantity * D("130")
+
+    fifo_total = state.realized_profit_in_portfolio + (
+        market_value - position.cost_basis_in_portfolio
+    )
+
+    average_cost_of_sold = D("15") * D("110.5")
+    average_total = (D("1944") - average_cost_of_sold) + (
+        market_value - position.quantity * D("110.5")
+    )
+    assert fifo_total == average_total == D("384.00")
+
+
+def test_lots_keep_the_fx_rate_of_their_own_buy(ledger: PortfolioLedger) -> None:
+    state = ledger.rebuild(
+        [
+            deposit("10000"),
+            numbered(buy("10", "100", fx_rate="4"), 1),
+            numbered(buy("10", "100", fx_rate="5"), 2),
+            numbered(sell("10", "100", fx_rate="4.5"), 3),
+        ]
+    )
+
+    [position] = state.positions
+    [consumed] = state.consumptions
+    # The oldest lot (rate 4) is sold; the cost left is the second lot at rate 5.
+    assert consumed.cost_in_portfolio == D("4000")
+    assert consumed.proceeds_in_portfolio == D("4500")
+    assert state.realized_profit_in_portfolio == D("500")
+    assert position.cost_basis == D("1000")
+    assert position.cost_basis_in_portfolio == D("5000")
+
+
+def test_a_sell_within_the_first_lot_leaves_the_rest_of_it(
+    ledger: PortfolioLedger,
+) -> None:
+    state = ledger.rebuild(
+        [
+            deposit("5000"),
+            numbered(buy("10", "100"), 1),
+            numbered(buy("10", "200"), 2),
+            numbered(sell("4", "150"), 3),
+        ]
+    )
+
+    [position] = state.positions
+    assert [lot.quantity_remaining for lot in position.lots] == [D("6"), D("10")]
+    assert [lot.quantity_open for lot in position.lots] == [D("10"), D("10")]
+    assert position.cost_basis == D("2600")  # 6 x 100 + 10 x 200
+    assert state.realized_profit_in_portfolio == D("200")  # 4 x (150 - 100)
+
+
+def test_a_sold_out_position_keeps_its_realized_profit(ledger: PortfolioLedger) -> None:
+    state = ledger.rebuild(
+        [deposit("2000"), numbered(buy("10", "100"), 1), numbered(sell("10", "130"), 2)]
+    )
+
+    assert state.positions == ()
+    assert state.realized_profit_in_portfolio == D("300")
+    # The lot the sell used up is kept for the consumption to point to.
+    [closed] = state.closed_lots
+    assert (closed.open_operation_id, closed.quantity_remaining) == (1, D("0"))
+
+
+def test_a_split_rescales_the_open_lots_and_keeps_their_cost(
+    ledger: PortfolioLedger,
+) -> None:
+    state = ledger.rebuild(
+        [
+            deposit("5000"),
+            numbered(buy("10", "100", fee="10"), 1),
+            numbered(buy("10", "120"), 2),
+            split("2"),
+        ]
+    )
+
+    [position] = state.positions
+    assert [lot.quantity_remaining for lot in position.lots] == [D("20"), D("20")]
+    assert position.cost_basis == D("2210")  # 1010 + 1200, unchanged by the split
+    # Selling after the split takes the (now 20) shares of the oldest lot first.
+    sold = ledger.apply(state, numbered(sell("20", "70"), 3))
+    assert sold.realized_profit_in_portfolio == D("390")  # 1400 - 1010
+    assert sold.positions[0].cost_basis == D("1200")
+
+
+def test_rebuilding_after_an_earlier_buy_is_inserted_changes_the_lot_order(
+    ledger: PortfolioLedger,
+) -> None:
+    later = [
+        deposit("5000"),
+        numbered(buy("10", "120"), 2),
+        numbered(sell("10", "130"), 3),
+    ]
+    earlier_inserted = [
+        deposit("5000"),
+        numbered(buy("10", "100"), 1),
+        numbered(buy("10", "120"), 2),
+        numbered(sell("10", "130"), 3),
+    ]
+
+    assert ledger.rebuild(later).realized_profit_in_portfolio == D("100")
+    # An older buy now exists: FIFO sells it first, the 120 lot is what is left.
+    after = ledger.rebuild(earlier_inserted)
+    assert after.realized_profit_in_portfolio == D("300")
+    assert after.positions[0].cost_basis == D("1200")

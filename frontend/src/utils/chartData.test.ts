@@ -43,8 +43,14 @@ describe('buildTimeSeries', () => {
 });
 
 describe('derived series', () => {
-  it('computes the return in percent', () => {
-    expect(buildReturnSeries(vectors).map((row) => row.return_percent)).toEqual([0, 10]);
+  it('plots the time-weighted index as a cumulative return in percent', () => {
+    const rows = buildReturnSeries({ ...vectors, twr_index_vector: [1, 1.1] });
+
+    expect(rows.map((row) => row.return_percent)).toEqual([0, expect.closeTo(10, 9)]);
+  });
+
+  it('has no return chart without the index', () => {
+    expect(buildReturnSeries({ ...vectors, twr_index_vector: undefined })).toEqual([]);
   });
 
   it('keeps null risk values as gaps', () => {

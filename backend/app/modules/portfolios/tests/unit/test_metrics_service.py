@@ -24,6 +24,9 @@ from app.modules.portfolios.exceptions import (
     PriceDataMissingError,
     UnsupportedIntervalError,
 )
+from app.modules.portfolios.exceptions import (
+    RateMissingError as PortfolioRateMissingError,
+)
 from app.modules.portfolios.schemas.metrics import PortfolioVectorsQuery
 from app.modules.portfolios.services.metrics import MetricsService
 from app.modules.portfolios.services.vectors import VectorCalculator
@@ -400,6 +403,92 @@ def test_weekend_end_carries_the_friday_close_without_current_price(
     assert ("current", "AAA") not in prices.calls
 
 
+def test_a_range_opening_on_a_weekend_starts_from_the_friday_close(
+    operation_repo: MagicMock,
+) -> None:
+    held = [
+        _op("deposit", datetime(2025, 1, 1, tzinfo=UTC), amount="1000"),
+        _op("buy", _at(2), ticker="AAA", quantity="10", price="20"),
+    ]
+    prices = FakePrices(
+        history={"AAA": {date(2025, 1, 3): D("22"), date(2025, 1, 6): D("24")}},
+        current={"AAA": D("24")},
+    )
+
+    # 2025-01-04 is a Saturday: the first day is worth the Friday close, not Monday's.
+    result = _service(operation_repo, held, prices).portfolio_vectors(
+        7, _query('["assets"]', start="2025-01-04", end="2025-01-06")
+    )
+
+    assert result.model_dump(mode="json")["assets"] == {"AAA": [220.0, 220.0, 240.0]}
+
+
+def test_a_single_past_weekday_is_valued_at_its_own_close_not_the_current_price(
+    operation_repo: MagicMock,
+) -> None:
+    held = [
+        _op("deposit", datetime(2025, 1, 1, tzinfo=UTC), amount="1000"),
+        _op("buy", _at(2), ticker="AAA", quantity="10", price="20"),
+    ]
+    # Nothing is stored for the day: its close is the provider's, not today's quote.
+    prices = FakePrices(
+        history={"AAA": {date(2025, 1, 2): D("21"), date(2025, 1, 3): D("22")}},
+        current={"AAA": D("25")},
+    )
+
+    result = _service(operation_repo, held, prices).portfolio_vectors(
+        7, _query('["assets"]', start="2025-01-03", end="2025-01-03")
+    )
+
+    assert result.model_dump(mode="json")["assets"] == {"AAA": [220.0]}
+
+
+def test_a_single_weekend_day_is_valued_at_the_last_close_and_rate(
+    operation_repo: MagicMock,
+) -> None:
+    held = [
+        _op("deposit", datetime(2025, 1, 1, tzinfo=UTC), amount="1000"),
+        _op(
+            "buy",
+            _at(2),
+            ticker="USDX",
+            currency="USD",
+            quantity="10",
+            price="20",
+            fx_rate="4",
+        ),
+    ]
+    prices = FakePrices(
+        history={"USDX": {date(2025, 1, 3): D("22")}},
+        fx_rates={"USDPLN": {date(2025, 1, 3): D("4.2")}},
+    )
+
+    result = _service(operation_repo, held, prices).portfolio_vectors(
+        7, _query('["assets"]', start="2025-01-04", end="2025-01-04")
+    )
+
+    # 10 x 22 USD x 4.2: Friday's close and rate, not a 502 for want of Saturday ones.
+    assert result.model_dump(mode="json")["assets"] == {"USDX": [924.0]}
+
+
+def test_a_close_too_old_to_carry_is_not_stretched_over_the_range(
+    operation_repo: MagicMock,
+) -> None:
+    held = [
+        _op("deposit", datetime(2025, 1, 1, tzinfo=UTC), amount="1000"),
+        _op("buy", _at(2), ticker="AAA", quantity="10", price="20"),
+    ]
+    # The only close is from before the lookback window: values fall back to the
+    # trade price (the ticker has no usable market price in the range).
+    prices = FakePrices(history={"AAA": {date(2024, 12, 20): D("99")}})
+
+    result = _service(operation_repo, held, prices).portfolio_vectors(
+        7, _query('["assets"]', start="2025-01-10", end="2025-01-13")
+    )
+
+    assert result.model_dump(mode="json")["assets"] == {"AAA": [200.0] * 4}
+
+
 def test_provider_outage_fails_the_request_instead_of_drawing_zeros(
     operation_repo: MagicMock, operations: list, prices: FakePrices
 ) -> None:
@@ -652,12 +741,13 @@ def test_a_currency_pair_without_any_rate_fails_the_vector(
         ),
     ]
 
-    with pytest.raises(PriceDataMissingError) as exc_info:
+    with pytest.raises(PortfolioRateMissingError) as exc_info:
         _service(operation_repo, operations, prices).portfolio_vectors(
             1, _query('["assets"]', start="2025-01-01", end="2025-01-03")
         )
 
-    assert exc_info.value.code == "PRICE_DATA_MISSING"
+    # The same error as the split and the cross-rate endpoint give: 404 RATE_MISSING.
+    assert exc_info.value.code == "RATE_MISSING"
 
 
 def test_portfolios_in_different_base_currencies_cannot_be_charted_together(

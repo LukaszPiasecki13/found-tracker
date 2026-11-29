@@ -453,6 +453,48 @@ def test_preview_classifies_every_row_and_stores_nothing(
     session.add.assert_not_called()
 
 
+def test_a_row_the_file_repeats_is_a_duplicate_of_its_first(
+    service: ImportService, parser: FakeParser
+) -> None:
+    # The same source id twice in one file: only the first row is recorded, or the
+    # unique index on the portfolio's source ids refuses the whole commit.
+    parser.result = ParseResult(
+        rows=[
+            _row(1, "deposit"),
+            _buy(2, external_ref="fake:trade"),
+            _buy(3, external_ref="fake:trade"),
+            _row(4, "interest", amount=D("0"), external_ref="fake:zero"),
+            _row(5, "interest", external_ref="fake:zero"),
+        ]
+    )
+
+    response = _preview(service)
+
+    assert _statuses(response) == {
+        1: "ok",
+        2: "ok",
+        3: "duplicate",
+        4: "skip",
+        5: "ok",  # a skipped row records nothing, so it shadows nothing
+    }
+    assert response.rows[2].message == "Repeated in this file"
+    assert response.rows[2].asset_id is None
+
+
+def test_confirm_records_a_repeated_row_once(
+    service: ImportService, parser: FakeParser, operations: MagicMock
+) -> None:
+    parser.result = ParseResult(
+        rows=[_buy(1, external_ref="fake:trade"), _buy(2, external_ref="fake:trade")]
+    )
+    operations.record_many_core.return_value = [SimpleNamespace(id=101)]
+
+    _upload(service)
+
+    [drafts] = [call.args[0] for call in operations.record_many_core.call_args_list]
+    assert [draft.external_ref for draft in drafts] == ["fake:trade"]
+
+
 def test_preview_carries_the_report_of_the_file(
     service: ImportService, parser: FakeParser, operations: MagicMock
 ) -> None:

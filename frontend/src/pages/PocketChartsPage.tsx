@@ -233,7 +233,7 @@ const PocketChartsPage: React.FC = () => {
         <Grid size={{ xs: 12, md: 6 }}>
           <AreaChartCard
             title="Aktywa — stos"
-            subtitle="Wartość poszczególnych aktywów w czasie (wartości w walutach natywnych aktywów)"
+            subtitle="Wartość poszczególnych aktywów w czasie (w walucie portfela)"
             data={assetsData.data}
             dataKeys={assetsData.keys}
             loading={vectorsLoading}
@@ -244,7 +244,7 @@ const PocketChartsPage: React.FC = () => {
         <Grid size={{ xs: 12, md: 6 }}>
           <AreaChartCard
             title="Klasy aktywów — stos"
-            subtitle="Wartość klas aktywów w czasie (wartości w walutach natywnych aktywów)"
+            subtitle="Wartość klas aktywów w czasie (w walucie portfela)"
             data={assetClassesData.data}
             dataKeys={assetClassesData.keys}
             loading={vectorsLoading}
@@ -274,13 +274,14 @@ const PocketChartsPage: React.FC = () => {
         <Grid size={{ xs: 12, md: 6 }}>
           <LineChartCard
             title="Zwrot (%)"
-            subtitle="Zwrot z inwestycji w stosunku do wpłat"
+            subtitle="Skumulowany zwrot ważony czasem (TWR) od początku zakresu: nie zależy od momentu wpłat"
             data={returnPercentData}
             dataKeys={['return_percent']}
             labels={{ return_percent: 'Zwrot' }}
             colors={['#00838f']}
             loading={vectorsLoading}
             error={errorMessage}
+            percent
             yAxisFormatter={formatAxisPercent}
             showReferenceLine
           />
@@ -296,6 +297,7 @@ const PocketChartsPage: React.FC = () => {
             colors={['#6a1b9a']}
             loading={vectorsLoading}
             error={errorMessage}
+            percent
             yAxisFormatter={formatAxisPercent}
             showReferenceLine
           />
@@ -311,6 +313,7 @@ const PocketChartsPage: React.FC = () => {
             colors={['#c62828']}
             loading={vectorsLoading}
             error={errorMessage}
+            percent
             yAxisFormatter={formatAxisPercent}
           />
         </Grid>
