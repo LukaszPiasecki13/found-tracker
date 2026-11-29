@@ -11,8 +11,9 @@ assert exact values. Rate limiting is off in that server.
 ```bash
 createdb -h localhost -U postgres found_tracker_e2e
 cd backend
-DATABASE_URL=postgresql+psycopg2://postgres@localhost:5432/found_tracker_e2e SECRET_KEY=e2e alembic upgrade head
-DATABASE_URL=postgresql+psycopg2://postgres@localhost:5432/found_tracker_e2e SECRET_KEY=e2e python -m seed.seed
+export DATABASE_URL=postgresql+psycopg2://postgres@localhost:5432/found_tracker_e2e SECRET_KEY=e2e
+../.venv/bin/alembic upgrade head          # Windows: ..\.venv\Scripts\alembic.exe
+../.venv/bin/python -m seed.seed           # Windows: ..\.venv\Scripts\python.exe -m seed.seed
 ```
 
 The stub server refuses a non-local database and a staging/production `ENVIRONMENT`.
@@ -26,8 +27,10 @@ E2E_DATABASE_URL=postgresql+psycopg2://postgres@localhost:5432/found_tracker_e2e
 ```
 
 Playwright starts both servers (API on `E2E_API_PORT`, default 8001; Vite on `E2E_WEB_PORT`,
-default 5174) or reuses ones already running. `E2E_PYTHON` overrides the interpreter (default
-`../.venv/bin/python`; on Windows `../.venv/Scripts/python.exe`). Report: `e2e-report/`.
+default 5174) and fails if the ports are taken, so it never attaches to your own backend. Set
+`E2E_REUSE_SERVER=1` to reuse stub servers you started yourself (`python -m e2e.stub_server`).
+`E2E_PYTHON` overrides the interpreter (default `../.venv/bin/python`, on Windows
+`../.venv/Scripts/python.exe`). Report: `e2e-report/`.
 
 ## Writing tests
 
@@ -36,3 +39,10 @@ default 5174) or reuses ones already running. `E2E_PYTHON` overrides the interpr
   `appPage` is a page logged in as that user that fails the test on any console error.
 - Set data up through `api`, drive and assert the UI, and compute expected numbers from the
   stub formulas.
+
+## Known gaps
+
+Tests that describe a feature the ADRs promise but the app lacks, or an open finding, call
+`test.fail(true, '<reason>')`: they pass while the gap exists and turn red when it is closed,
+then the mark is to be removed. They share their setup (`createScenario`, the fixtures) with
+passing tests, so a broken stub or API shows up there.

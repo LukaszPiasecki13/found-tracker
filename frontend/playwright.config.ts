@@ -6,7 +6,12 @@ import { defineConfig, devices } from '@playwright/test';
 const API_PORT = Number(process.env.E2E_API_PORT ?? 8001);
 const WEB_PORT = Number(process.env.E2E_WEB_PORT ?? 5174);
 export const API_URL = `http://127.0.0.1:${API_PORT}`;
-const python = process.env.E2E_PYTHON ?? '../.venv/bin/python';
+const python =
+  process.env.E2E_PYTHON ??
+  (process.platform === 'win32' ? '../.venv/Scripts/python.exe' : '../.venv/bin/python');
+// Servers already listening on the ports are reused only on request: the API on 8001 may be
+// someone's own backend, and the suite registers users and portfolios in it.
+const reuseExistingServer = process.env.E2E_REUSE_SERVER === '1';
 
 export default defineConfig({
   testDir: './e2e',
@@ -32,7 +37,7 @@ export default defineConfig({
       command: `${python} -m e2e.stub_server --port ${API_PORT}`,
       cwd: '../backend',
       url: `${API_URL}/health`,
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer,
       timeout: 60_000,
       env: {
         ENVIRONMENT: 'test',
@@ -44,7 +49,7 @@ export default defineConfig({
     {
       command: `npx vite --port ${WEB_PORT} --strictPort --host 127.0.0.1`,
       url: `http://127.0.0.1:${WEB_PORT}`,
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer,
       timeout: 60_000,
       env: { VITE_API_URL: API_URL },
     },

@@ -42,6 +42,12 @@ const POCKET_VECTORS = ['pocket_value_vector', 'profit_vector', 'twr_index_vecto
 const pocketKey = (pocket: Pocket) => `pocket-${pocket.id}`;
 const benchmarkKey = (benchmark: string) => `benchmark-${benchmark}`;
 
+const DATE_PARAM = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A date taken from the URL, or `fallback` when it is not a real `YYYY-MM-DD` day. */
+const dateParam = (value: string | null, fallback: string): string =>
+  value !== null && DATE_PARAM.test(value) && dayjs(value).isValid() ? value : fallback;
+
 const toggle = (list: string[], item: string, max: number): string[] => {
   if (list.includes(item)) return list.filter((value) => value !== item);
   return list.length >= max ? list : [...list, item];
@@ -53,11 +59,11 @@ const PocketComparisonPage: React.FC = () => {
   // checkbox answers at once; portfolios are keyed by name, which may hold any character,
   // hence one repeated `p` parameter per portfolio.
   const [searchParams, setSearchParams] = useSearchParams();
-  const [startDate, setStartDate] = useState(
-    () => searchParams.get('from') ?? dayjs().subtract(1, 'year').format('YYYY-MM-DD')
+  const [startDate, setStartDate] = useState(() =>
+    dateParam(searchParams.get('from'), dayjs().subtract(1, 'year').format('YYYY-MM-DD'))
   );
-  const [endDate, setEndDate] = useState(
-    () => searchParams.get('to') ?? dayjs().format('YYYY-MM-DD')
+  const [endDate, setEndDate] = useState(() =>
+    dateParam(searchParams.get('to'), dayjs().format('YYYY-MM-DD'))
   );
   const [selectedNames, setSelectedNames] = useState<string[]>(() => searchParams.getAll('p'));
   const [selectedBenchmarks, setSelectedBenchmarks] = useState<string[]>(() =>
@@ -81,6 +87,17 @@ const PocketComparisonPage: React.FC = () => {
   }, [startDate, endDate, selectedNames, selectedBenchmarks, setSearchParams]);
 
   const { data: pockets, isLoading: pocketsLoading, error: pocketsError, refetch } = usePockets();
+
+  // A link or a reload may name portfolios that no longer exist (or were renamed).
+  useEffect(() => {
+    if (!pockets) return;
+    const known = new Set(pockets.map((pocket) => pocket.name));
+    setSelectedNames((previous) =>
+      previous.every((name) => known.has(name))
+        ? previous
+        : previous.filter((name) => known.has(name))
+    );
+  }, [pockets]);
 
   // A portfolio keeps one color: the same on its checkbox and on every chart line.
   const colorByName = useMemo(
