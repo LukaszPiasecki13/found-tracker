@@ -468,6 +468,24 @@ def test_a_single_weekend_day_is_valued_at_the_last_close_and_rate(
     assert result.model_dump(mode="json")["assets"] == {"USDX": [924.0]}
 
 
+def test_a_close_too_old_to_carry_is_not_stretched_over_the_range(
+    operation_repo: MagicMock,
+) -> None:
+    held = [
+        _op("deposit", datetime(2025, 1, 1, tzinfo=UTC), amount="1000"),
+        _op("buy", _at(2), ticker="AAA", quantity="10", price="20"),
+    ]
+    # The only close is from before the lookback window: values fall back to the
+    # trade price (the ticker has no usable market price in the range).
+    prices = FakePrices(history={"AAA": {date(2024, 12, 20): D("99")}})
+
+    result = _service(operation_repo, held, prices).portfolio_vectors(
+        7, _query('["assets"]', start="2025-01-10", end="2025-01-13")
+    )
+
+    assert result.model_dump(mode="json")["assets"] == {"AAA": [200.0] * 4}
+
+
 def test_provider_outage_fails_the_request_instead_of_drawing_zeros(
     operation_repo: MagicMock, operations: list, prices: FakePrices
 ) -> None:

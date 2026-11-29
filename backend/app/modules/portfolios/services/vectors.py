@@ -72,34 +72,20 @@ from app.modules.portfolios.services.operation_flows import (
     transaction_cost_change,
 )
 from app.modules.portfolios.services.performance import drawdown, twr_index, xirr
-from app.modules.portfolios.services.series import Vector, filled_series
+from app.modules.portfolios.services.series import (
+    LOOKBACK_DAYS,
+    Vector,
+    carried_into,
+    filled_series,
+    reaches,
+)
 
 logger = logging.getLogger(__name__)
 
 _DAY_SECONDS = 24 * 60 * 60
 _SATURDAY = 5
-# How far before the range start a close or rate is looked up, so a range that opens
-# on a weekend or holiday starts from the last close before it, not the next one.
-_LOOKBACK_DAYS = 7
-# A stored value this many days or fewer before a day still covers it.
-_REACH_DAYS = 4
 _ZERO = Decimal("0")
 _ONE = Decimal("1")
-
-
-def _reaches(history: dict[date, Decimal], day: date, start: date) -> bool:
-    """Whether the stored values of a range opening at `start` cover `day` (its first
-    held day): the first stored one is not later than `day`, or only a weekend or
-    holiday later with a stored one before it to carry over. Values before `start`
-    alone never cover a range, or a past day with no close would take today's price."""
-    in_range = [stored for stored in history if stored >= start]
-    if not in_range:
-        return False
-    first = min(in_range)
-    if first <= day:
-        return True
-    before = [stored for stored in history if stored <= day]
-    return bool(before) and (first - max(before)).days <= _REACH_DAYS
 
 
 class VectorCalculator:
@@ -184,9 +170,9 @@ class VectorCalculator:
         if values[0] is None:
             # A range that opens on a weekend or holiday starts from the last value
             # before it; only without one is the first later value carried backward.
-            before = [day for day in history if day < first_day]
-            if before:
-                values[0] = float(history[max(before)])
+            carried = carried_into(history, first_day)
+            if carried is not None:
+                values[0] = float(history[carried])
         return np.array(filled_series(values, label), dtype=float)
 
     def _close_vector(self, ticker: str, ordered: Sequence[Operation]) -> Vector:
@@ -232,10 +218,10 @@ class VectorCalculator:
         start, end = self._start.date(), self._end.date()
         history = self._read_closes(asset.id, start, end)
         first_held = max(start, naive_utc(ordered[0].operation_date).date())
-        if not _reaches(history, first_held, start):
+        if not reaches(history, first_held, start):
             # From the lookback on (a range opening on a weekend needs the close before
             # it); the provider's end is exclusive, so a single day asks for itself.
-            lookback = start - timedelta(days=_LOOKBACK_DAYS)
+            lookback = start - timedelta(days=LOOKBACK_DAYS)
             end_exclusive = max(end, start + timedelta(days=1))
             self._market_data.backfill_closes([asset], lookback, end_exclusive)
             history = self._read_closes(asset.id, start, end)
@@ -245,10 +231,10 @@ class VectorCalculator:
         self, asset_id: int, start: date, end: date
     ) -> dict[date, Decimal]:
         """Stored closes for `start <= day < end`, one per day (the winning source),
-        plus those of the days just before `start` (see `_LOOKBACK_DAYS`); a
+        plus those of the days just before `start` (see `LOOKBACK_DAYS`); a
         single-day range (`start == end`) reads that day."""
         last = max(start, end - timedelta(days=1))
-        first = start - timedelta(days=_LOOKBACK_DAYS)
+        first = start - timedelta(days=LOOKBACK_DAYS)
         series = self._prices.series(asset_id, from_date=first, to_date=last)
         return {item.day: item.close for item in series.items}
 
@@ -290,10 +276,10 @@ class VectorCalculator:
         provider's history is read instead, without storing it (no FX backfill yet)."""
         start, end = self._start.date(), self._end.date()
         last = max(start, end - timedelta(days=1))
-        first = start - timedelta(days=_LOOKBACK_DAYS)
+        first = start - timedelta(days=LOOKBACK_DAYS)
         rows = self._fx.history(currency, target, from_date=first, to_date=last)
         history = daily_rates(rows)
-        if _reaches(history, start, start):
+        if reaches(history, start, start):
             return history
         # The provider's end is exclusive: a single-day range still asks for its day.
         return self._market_data.fx_history(

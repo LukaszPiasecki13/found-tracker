@@ -154,3 +154,15 @@ def test_a_benchmark_range_opening_on_a_weekend_starts_from_the_close_before() -
     vectors = _vectors(assets, prices)
 
     assert vectors["sp500"].tolist() == pytest.approx([1.0, 1.0, 1.1 * 4.0 / 4.0])
+
+
+def test_a_benchmark_with_only_stale_closes_before_the_range_is_skipped() -> None:
+    assets, prices = MagicMock(), MagicMock()
+    assets.find_by_ticker.return_value = _index()
+    # The last stored close is ten days before the range: not a weekend gap to carry
+    # over, so the benchmark must not be drawn as a flat line.
+    prices.series.return_value = SimpleNamespace(
+        items=[SimpleNamespace(day=START - timedelta(days=10), close=Decimal("100"))]
+    )
+
+    assert _vectors(assets, prices) == {}

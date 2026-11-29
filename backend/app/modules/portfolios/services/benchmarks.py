@@ -3,9 +3,8 @@ start and converted to the portfolio's base currency, to draw next to it."""
 
 import json
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from datetime import date, timedelta
-from typing import Any
 
 import numpy as np
 
@@ -16,14 +15,15 @@ from app.modules.assets.models.assets import Asset
 from app.modules.assets.services.assets import AssetService
 from app.modules.assets.services.prices import PriceService
 from app.modules.portfolios.exceptions import PriceDataMissingError
-from app.modules.portfolios.services.series import Vector, filled_series
+from app.modules.portfolios.services.series import (
+    LOOKBACK_DAYS,
+    Vector,
+    carried_into,
+    filled_series,
+    reaches,
+)
 
 logger = logging.getLogger(__name__)
-
-# Days before the range start looked up, so a range opening on a weekend or holiday
-# starts from the last close before it; a close this close to the start covers it.
-_LOOKBACK_DAYS = 7
-_REACH_DAYS = 4
 
 type Backfill = Callable[[Asset, date, date], None]
 
@@ -90,16 +90,22 @@ def _benchmark(
     asset = assets.find_by_ticker(ticker)
     if asset is None or asset.asset_type != INDEX_ASSET_TYPE:
         return None
-    first = start - timedelta(days=_LOOKBACK_DAYS)
+    first = start - timedelta(days=LOOKBACK_DAYS)
     history = prices.series(asset.id, from_date=first, to_date=end)
-    if backfill is not None and not _reaches(history.items, start):
+    if backfill is not None and not reaches(
+        (item.day for item in history.items), start, start
+    ):
         try:
             backfill(asset, first, end + timedelta(days=1))
         except MarketDataUnavailableError:
             logger.warning("Benchmark %s history unavailable; using stored", ticker)
         else:
             history = prices.series(asset.id, from_date=first, to_date=end)
-    if not history.items:
+    stored_days = [item.day for item in history.items]
+    if (
+        not any(day >= start for day in stored_days)
+        and carried_into(stored_days, start) is None
+    ):
         logger.warning(
             "Benchmark %s has no price history for %s..%s; skipping",
             ticker,
@@ -113,9 +119,9 @@ def _benchmark(
         value = closes.get(start + timedelta(days=offset))
         values.append(float(value) if value is not None else None)
     if values[0] is None:
-        before = [day for day in closes if day < start]
-        if before:
-            values[0] = float(closes[max(before)])
+        carried = carried_into(closes, start)
+        if carried is not None:
+            values[0] = float(closes[carried])
     filled = filled_series(values, ticker)
     if filled[0] == 0:
         logger.warning("Benchmark %s has a zero price at range start; skipping", ticker)
@@ -129,18 +135,3 @@ def _benchmark(
         return None
     converted: Vector = normalized * rates / rates[0]
     return converted
-
-
-def _reaches(items: Sequence[Any], start: date) -> bool:
-    """Whether the stored closes cover the range start: the first one in the range is
-    not later than `start`, or only a weekend or holiday later with a close before it
-    to carry over. Closes before `start` alone never cover the range."""
-    days = [item.day for item in items]
-    in_range = [day for day in days if day >= start]
-    if not in_range:
-        return False
-    first = min(in_range)
-    if first <= start:
-        return True
-    before = [day for day in days if day < start]
-    return bool(before) and (first - max(before)).days <= _REACH_DAYS
