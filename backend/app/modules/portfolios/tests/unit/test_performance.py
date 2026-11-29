@@ -82,3 +82,19 @@ def test_xirr_is_undefined_before_a_year_of_history() -> None:
     result = xirr(value, net_deposits)
 
     assert np.isnan(result[:91]).all()
+
+
+def test_the_first_day_is_the_index_origin_when_deposits_precede_the_range() -> None:
+    # The range opens when 100 is already in and worth 112: that is the opening value,
+    # not a day's return - the index starts at 1 (the account charts of a later range).
+    value = np.array([112.0, 112.0, 123.2])
+    net_deposits = np.array([100.0, 100.0, 100.0])
+
+    assert twr_index(value, net_deposits).tolist() == pytest.approx([1.0, 1.0, 1.1])
+
+
+def test_a_flat_day_without_flows_is_exactly_zero() -> None:
+    value = np.array([0.1 + 0.2, 0.1 + 0.2, 0.1 + 0.2])
+    net_deposits = np.array([0.3, 0.3, 0.3])
+
+    assert twr_index(value, net_deposits).tolist() == [1.0, 1.0, 1.0]

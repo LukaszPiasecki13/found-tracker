@@ -87,11 +87,19 @@ _ZERO = Decimal("0")
 _ONE = Decimal("1")
 
 
-def _reaches(history: dict[date, Decimal], day: date) -> bool:
-    """Whether stored values cover `day`: one on that day or in the few days before
-    it (a weekend or holiday has no close of its own)."""
-    window_start = day - timedelta(days=_REACH_DAYS)
-    return any(window_start <= stored <= day for stored in history)
+def _reaches(history: dict[date, Decimal], day: date, start: date) -> bool:
+    """Whether the stored values of a range opening at `start` cover `day` (its first
+    held day): the first stored one is not later than `day`, or only a weekend or
+    holiday later with a stored one before it to carry over. Values before `start`
+    alone never cover a range, or a past day with no close would take today's price."""
+    in_range = [stored for stored in history if stored >= start]
+    if not in_range:
+        return False
+    first = min(in_range)
+    if first <= day:
+        return True
+    before = [stored for stored in history if stored <= day]
+    return bool(before) and (first - max(before)).days <= _REACH_DAYS
 
 
 class VectorCalculator:
@@ -224,10 +232,12 @@ class VectorCalculator:
         start, end = self._start.date(), self._end.date()
         history = self._read_closes(asset.id, start, end)
         first_held = max(start, naive_utc(ordered[0].operation_date).date())
-        if not _reaches(history, first_held):
-            # From the lookback on: a range opening on a weekend needs the close before.
+        if not _reaches(history, first_held, start):
+            # From the lookback on (a range opening on a weekend needs the close before
+            # it); the provider's end is exclusive, so a single day asks for itself.
             lookback = start - timedelta(days=_LOOKBACK_DAYS)
-            self._market_data.backfill_closes([asset], lookback, end)
+            end_exclusive = max(end, start + timedelta(days=1))
+            self._market_data.backfill_closes([asset], lookback, end_exclusive)
             history = self._read_closes(asset.id, start, end)
         return history
 
@@ -283,7 +293,7 @@ class VectorCalculator:
         first = start - timedelta(days=_LOOKBACK_DAYS)
         rows = self._fx.history(currency, target, from_date=first, to_date=last)
         history = daily_rates(rows)
-        if _reaches(history, start):
+        if _reaches(history, start, start):
             return history
         # The provider's end is exclusive: a single-day range still asks for its day.
         return self._market_data.fx_history(

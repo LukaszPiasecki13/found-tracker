@@ -21,7 +21,9 @@ import app.infrastructure.sql.models_registry  # noqa: F401
 from app.core.config import get_settings
 from app.core.dependencies import sql_factory
 from app.core.passwords import hash_password
+from app.core.utils import utc_today
 from app.modules.assets import wiring as assets_wiring
+from app.modules.assets.constants import DEFAULT_CURRENCY_CODE, SOURCE_YAHOO
 from app.modules.assets.models import Asset, AssetClass, Currency
 from app.modules.core_data.models import User
 from app.modules.portfolios.models import Operation, Portfolio, Position
@@ -217,16 +219,28 @@ def _create_operation(
 
 
 def _seed_rate_history(session: Session, currency_map: dict[str, Currency]) -> None:
-    """Record every seeded rate as today's manual rate to the system currency.
+    """Record every seeded rate as today's provider rate to the system currency.
 
     The rate history, not the cached `exchange_rate` column, says whether a
     currency has a rate (ADR-0015): without it the valuation treats every seeded
-    non-USD currency as "rate missing". Idempotent per day.
+    non-USD currency as "rate missing". The rows carry the provider source, flagged
+    synthetic, so the day's real refresh overwrites them (a manual rate would win
+    over it for the day). Idempotent per day.
     """
     fx_rates = assets_wiring.build_fx_rate_service(session)
+    base = currency_map[DEFAULT_CURRENCY_CODE]
     for currency_seed in CURRENCIES:
         currency = currency_map[currency_seed.code]
-        fx_rates.record_manual_rate_to_base(currency, currency_seed.exchange_rate)
+        if currency.id == base.id:
+            continue
+        fx_rates.record_rate(
+            currency,
+            base,
+            currency_seed.exchange_rate,
+            rate_date=utc_today(),
+            source=SOURCE_YAHOO,
+            is_synthetic=True,
+        )
     session.flush()
 
 

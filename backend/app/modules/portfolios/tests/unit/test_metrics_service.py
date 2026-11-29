@@ -420,6 +420,26 @@ def test_a_range_opening_on_a_weekend_starts_from_the_friday_close(
     assert result.model_dump(mode="json")["assets"] == {"AAA": [220.0, 220.0, 240.0]}
 
 
+def test_a_single_past_weekday_is_valued_at_its_own_close_not_the_current_price(
+    operation_repo: MagicMock,
+) -> None:
+    held = [
+        _op("deposit", datetime(2025, 1, 1, tzinfo=UTC), amount="1000"),
+        _op("buy", _at(2), ticker="AAA", quantity="10", price="20"),
+    ]
+    # Nothing is stored for the day: its close is the provider's, not today's quote.
+    prices = FakePrices(
+        history={"AAA": {date(2025, 1, 2): D("21"), date(2025, 1, 3): D("22")}},
+        current={"AAA": D("25")},
+    )
+
+    result = _service(operation_repo, held, prices).portfolio_vectors(
+        7, _query('["assets"]', start="2025-01-03", end="2025-01-03")
+    )
+
+    assert result.model_dump(mode="json")["assets"] == {"AAA": [220.0]}
+
+
 def test_a_single_weekend_day_is_valued_at_the_last_close_and_rate(
     operation_repo: MagicMock,
 ) -> None:

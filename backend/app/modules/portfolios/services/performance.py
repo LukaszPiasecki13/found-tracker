@@ -44,8 +44,11 @@ def twr_index(value: Series, net_deposits: Series) -> Series:
     outflow = np.maximum(-flows, 0.0)
     base = previous + inflow
     daily = np.zeros_like(value)
+    # The first day is the index's origin (1.0): what was paid in before the range
+    # counts as its opening value, not as a day's flow.
     started = base > 0
-    daily[started] = (value[started] + outflow[started]) / base[started] - 1.0
+    started[:1] = False
+    daily[started] = (value[started] + outflow[started] - base[started]) / base[started]
     return np.cumprod(1.0 + daily, dtype=np.float64)
 
 

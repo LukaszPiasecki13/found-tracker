@@ -132,6 +132,15 @@ def _benchmark(
 
 
 def _reaches(items: Sequence[Any], start: date) -> bool:
-    """Whether a stored close is on `start` or in the few days before it."""
-    window_start = start - timedelta(days=_REACH_DAYS)
-    return any(window_start <= item.day <= start for item in items)
+    """Whether the stored closes cover the range start: the first one in the range is
+    not later than `start`, or only a weekend or holiday later with a close before it
+    to carry over. Closes before `start` alone never cover the range."""
+    days = [item.day for item in items]
+    in_range = [day for day in days if day >= start]
+    if not in_range:
+        return False
+    first = min(in_range)
+    if first <= start:
+        return True
+    before = [day for day in days if day < start]
+    return bool(before) and (first - max(before)).days <= _REACH_DAYS
