@@ -4,6 +4,7 @@ import { ThemeProvider } from '@mui/material/styles';
 import CssBaseline from '@mui/material/CssBaseline';
 import { theme } from './lib/theme';
 import { AuthProvider } from './contexts/AuthContext';
+import BackendWakeupPopup from './components/BackendWakeupPopup';
 import ProtectedRoute from './components/ProtectedRoute';
 import MainLayout from './components/MainLayout';
 import LoginPage from './pages/LoginPage';
@@ -24,6 +25,7 @@ function App() {
     <BrowserRouter>
       <ThemeProvider theme={theme}>
         <CssBaseline />
+        <BackendWakeupPopup />
         <AuthProvider>
           <Routes>
             {/* Public routes */}
