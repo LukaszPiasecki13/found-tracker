@@ -16,7 +16,7 @@ export const redirectTargetFrom = (state: unknown): string => {
   return `${pathname}${search}`;
 };
 
-export type PocketSection = 'history' | 'charts';
+export type PocketSection = 'history';
 
 /**
  * URL of a portfolio page. Portfolio routes are keyed by the name, which may hold any

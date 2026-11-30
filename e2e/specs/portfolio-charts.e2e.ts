@@ -1089,18 +1089,22 @@ const plNumber = new Intl.NumberFormat('pl-PL', {
 const normalizeSpaces = (text: string): string => text.replace(/[\u00a0\u202f]/g, ' ');
 const pl = (value: number): string => normalizeSpaces(plNumber.format(value));
 
-const chartsPath = (name: string): string => `/pockets/${encodeURIComponent(name)}/charts`;
-
 const isVectorsResponse = (response: Response): boolean =>
   response.url().includes(VECTORS_URL) && response.request().method() === 'GET';
 
-/** Opens the charts page and waits for the first vectors response. */
+/** Opens the charts page, picks the portfolio in the view selector and waits for its first vectors response. */
 async function openCharts(page: Page, name: string): Promise<Response> {
-  const [response] = await Promise.all([
-    page.waitForResponse(isVectorsResponse),
-    page.goto(chartsPath(name)),
-  ]);
+  await page.goto('/charts');
+  const response = page.waitForResponse(isVectorsResponse);
+  await page.getByRole('combobox', { name: 'Widok' }).click();
+  await page.getByRole('option', { name: new RegExp(`^${name} \\(`) }).click();
   return response;
+}
+
+/** The heading and the view selector showing the selected portfolio. */
+async function expectPortfolioHeading(page: Page, name: string): Promise<void> {
+  await expect(page.getByRole('heading', { name: 'Wykresy', exact: true })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Widok' })).toContainText(name);
 }
 
 const queryOf = (response: Response): URLSearchParams => new URL(response.url()).searchParams;
@@ -1142,7 +1146,7 @@ async function hoverPoint(
   return normalizeSpaces(await tooltip.innerText());
 }
 
-test.describe('PocketChartsPage', () => {
+test.describe('portfolio charts on /charts', () => {
   test('requests the whole history up to today and draws every chart', async ({ api, appPage }) => {
     const scenario = await createScenario(api, mainLegs());
     const response = await openCharts(appPage, scenario.name);
@@ -1154,9 +1158,7 @@ test.describe('PocketChartsPage', () => {
     expect(query.get('interval')).toBe('1d');
     expect(response.status()).toBe(200);
 
-    await expect(
-      appPage.getByRole('heading', { name: `Wykresy — ${scenario.name}` })
-    ).toBeVisible();
+    await expectPortfolioHeading(appPage, scenario.name);
     for (const title of [
       'Wartość portfela',
       'Zysk / Strata',
@@ -1210,7 +1212,7 @@ test.describe('PocketChartsPage', () => {
     await api.createPortfolio(name);
     const response = await openCharts(appPage, name);
     expect(await response.json()).toEqual({});
-    await expect(appPage.getByRole('heading', { name: `Wykresy — ${name}` })).toBeVisible();
+    await expectPortfolioHeading(appPage, name);
 
     await expect(card(appPage, 'Alokacja aktywów')).toContainText('Brak danych');
     await expect(card(appPage, 'Aktywa — stos')).toContainText('Brak danych o aktywach');

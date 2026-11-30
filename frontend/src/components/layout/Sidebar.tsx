@@ -14,12 +14,10 @@ import {
   Typography,
 } from '@mui/material';
 import PocketIcon from '@mui/icons-material/AccountBalance';
-import AccountIcon from '@mui/icons-material/AccountBalanceWallet';
-import CompareIcon from '@mui/icons-material/CompareArrows';
 import DashboardIcon from '@mui/icons-material/Dashboard';
 import ExpandLess from '@mui/icons-material/ExpandLess';
 import ExpandMore from '@mui/icons-material/ExpandMore';
-import OperationsIcon from '@mui/icons-material/SwapHoriz';
+import ChartsIcon from '@mui/icons-material/ShowChart';
 import { usePockets } from '../../hooks/usePockets';
 import { pocketPath } from '../../lib/routes';
 import { TOPBAR_HEIGHT } from './Topbar';
@@ -36,9 +34,7 @@ interface NavItem {
 
 const navItems: NavItem[] = [
   { label: 'Dashboard', path: '/', icon: <DashboardIcon /> },
-  { label: 'Operacje', path: '/operations', icon: <OperationsIcon /> },
-  { label: 'Porównaj portfele', path: '/compare', icon: <CompareIcon /> },
-  { label: 'Wykresy konta', path: '/account/charts', icon: <AccountIcon /> },
+  { label: 'Wykresy', path: '/charts', icon: <ChartsIcon /> },
 ];
 
 interface SidebarProps {
@@ -170,7 +166,7 @@ export default function Sidebar({
                 )}
                 {pockets?.map((p) => {
                   const path = pocketPath(p.name);
-                  // Also selected on the portfolio's sub-pages (history, charts).
+                  // Also selected on the portfolio's sub-pages (history).
                   const isSelected =
                     location.pathname === path || location.pathname.startsWith(`${path}/`);
                   return (

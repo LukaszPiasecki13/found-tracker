@@ -11,7 +11,7 @@ const renderAt = (url: string) =>
     <MemoryRouter initialEntries={[url]}>
       <Routes>
         <Route path="/pockets/:slug" element={<ShowName />} />
-        <Route path="/pockets/:slug/charts" element={<ShowName />} />
+        <Route path="/pockets/:slug/history" element={<ShowName />} />
       </Routes>
     </MemoryRouter>
   );
@@ -19,7 +19,7 @@ const renderAt = (url: string) =>
 describe('pocketPath', () => {
   it('encodes the name and appends the section', () => {
     expect(pocketPath('IKE')).toBe('/pockets/IKE');
-    expect(pocketPath('Moje IKE', 'charts')).toBe('/pockets/Moje%20IKE/charts');
+    expect(pocketPath('Moje IKE', 'history')).toBe('/pockets/Moje%20IKE/history');
     expect(pocketPath('50% / akcje', 'history')).toBe('/pockets/50%25%20%2F%20akcje/history');
   });
 });
@@ -36,15 +36,15 @@ describe('portfolio name round trip through the router', () => {
   );
 
   it('reads the name on a sub-page too', () => {
-    renderAt(pocketPath('Zysk 50%', 'charts'));
+    renderAt(pocketPath('Zysk 50%', 'history'));
     expect(screen.getByRole('status')).toHaveTextContent('Zysk 50%');
   });
 });
 
 describe('redirectTargetFrom', () => {
   it('returns the page the user was sent away from, with its query string', () => {
-    expect(redirectTargetFrom({ from: { pathname: '/pockets/IKE/charts', search: '?x=1' } })).toBe(
-      '/pockets/IKE/charts?x=1'
+    expect(redirectTargetFrom({ from: { pathname: '/pockets/IKE/history', search: '?x=1' } })).toBe(
+      '/pockets/IKE/history?x=1'
     );
   });
 

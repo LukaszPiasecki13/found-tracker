@@ -253,4 +253,14 @@ test.describe('operations lists and edits', () => {
     await expect.poll(() => readText(cashCard(appPage))).toBe('5000,00 zł');
     expect(await positionsOf(api, pocket.name)).toEqual([]);
   });
+
+  test('the portfolio page links to the history, not to charts', async ({ api, appPage }) => {
+    const pocket = await api.createPortfolio(uniqueName('Nawigacja'), 'PLN');
+    await openPortfolio(appPage, pocket.name);
+    await expect(appPage.getByRole('button', { name: 'Wykresy', exact: true })).toHaveCount(0);
+
+    await appPage.getByRole('button', { name: 'Historia', exact: true }).click();
+    await expect(appPage).toHaveURL(new RegExp(`${pocketPath(pocket.name, 'history')}$`));
+    await expect(appPage.getByRole('heading', { name: /Historia operacji/ })).toBeVisible();
+  });
 });

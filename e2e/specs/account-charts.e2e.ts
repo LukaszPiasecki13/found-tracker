@@ -1,7 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import { type Api, daysAgo, expect, test, uniqueName } from './fixtures';
 
-// Account-level charts: `/account/charts`, `GET /portfolios/account-vectors` and
+// Account-level charts: `/charts`, first tab, view "Całe konto", `GET /portfolios/account-vectors` and
 // `GET /portfolios/currency-split`.
 //
 // The account currency is the owner's `base_currency` (DEC-08), and no endpoint sets it, so a
@@ -970,7 +970,7 @@ test.describe('GET /portfolios/currency-split', () => {
 });
 
 // ---------------------------------------------------------------------------------------
-// UI: /account/charts
+// UI: /charts, view "Całe konto"
 // ---------------------------------------------------------------------------------------
 
 const CHART_TITLES = [
@@ -988,7 +988,7 @@ const CHART_TITLES = [
 const card = (page: Page, title: string): Locator =>
   page.locator('.MuiCard-root').filter({ has: page.getByText(title, { exact: true }) });
 
-test.describe('/account/charts', () => {
+test.describe('/charts, whole account', () => {
   test('shows every chart card; the data request carries the default range and no vector filter', async ({
     api,
     appPage,
@@ -998,7 +998,7 @@ test.describe('/account/charts', () => {
     const requestPromise = appPage.waitForRequest((request) =>
       request.url().includes('/portfolios/account-vectors')
     );
-    await appPage.goto('/account/charts');
+    await appPage.goto('/charts');
     const request = await requestPromise;
 
     const url = new URL(request.url());
@@ -1007,7 +1007,8 @@ test.describe('/account/charts', () => {
     expect(url.searchParams.get('interval')).toBe('1d');
     expect(url.searchParams.get('vectors')).toBeNull();
 
-    await expect(appPage.getByRole('heading', { name: 'Wykresy — całe konto' })).toBeVisible();
+    await expect(appPage.getByRole('heading', { name: 'Wykresy', exact: true })).toBeVisible();
+    await expect(appPage.getByRole('combobox', { name: 'Widok' })).toContainText('Całe konto');
     for (const title of CHART_TITLES) {
       await expect(appPage.getByText(title, { exact: true })).toBeVisible();
     }
@@ -1015,7 +1016,7 @@ test.describe('/account/charts', () => {
   });
 
   test('empty account: info alert, empty-state pie, no console errors', async ({ appPage }) => {
-    await appPage.goto('/account/charts');
+    await appPage.goto('/charts');
 
     await expect(appPage.getByText('Na koncie nie ma jeszcze operacji.')).toBeVisible();
     await expect(card(appPage, 'Podział na waluty').getByText('Brak danych')).toBeVisible();

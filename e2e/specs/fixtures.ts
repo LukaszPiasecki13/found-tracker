@@ -107,7 +107,7 @@ export const daysAgo = (days: number): string => {
 };
 
 /** URL of a portfolio page; the name is encoded like the app does (the URL is part of what is tested). */
-export const pocketPath = (name: string, section?: 'history' | 'charts'): string =>
+export const pocketPath = (name: string, section?: 'history'): string =>
   `/pockets/${encodeURIComponent(name)}${section ? `/${section}` : ''}`;
 
 /** A name unique to this test run, so parallel tests never collide. */

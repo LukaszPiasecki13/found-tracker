@@ -135,14 +135,14 @@ test.describe('authentication', () => {
     page,
     api,
   }) => {
-    await page.goto('/operations');
+    await page.goto('/charts');
     await expect.poll(() => currentPath(page)).toBe('/login');
 
     await page.getByLabel(/^Email/).fill(api.email);
     await page.getByLabel(/^Hasło/).fill(PASSWORD);
     await page.getByRole('button', { name: 'Zaloguj', exact: true }).click();
 
-    await expect.poll(() => currentPath(page)).toBe('/operations');
+    await expect.poll(() => currentPath(page)).toBe('/charts');
   });
 });
 
@@ -203,7 +203,29 @@ test.describe('portfolio editing and deletion', () => {
   });
 });
 
-test.describe('navigation', () => {});
+test.describe('navigation', () => {
+  test('the menu has the dashboard and one charts item', async ({ page, api }) => {
+    await openDashboard(page, api);
+    const nav = page.getByRole('navigation');
+    await expect(nav.getByRole('link', { name: 'Dashboard', exact: true })).toBeVisible();
+    await expect(nav.getByRole('link', { name: 'Wykresy', exact: true })).toBeVisible();
+    for (const gone of ['Operacje', 'Porównaj portfele', 'Wykresy konta']) {
+      await expect(nav.getByRole('link', { name: gone, exact: true })).toHaveCount(0);
+    }
+
+    await nav.getByRole('link', { name: 'Wykresy', exact: true }).click();
+    await expect.poll(() => currentPath(page)).toBe('/charts');
+    await expect(page.getByRole('heading', { name: 'Wykresy', exact: true })).toBeVisible();
+  });
+
+  test('the removed addresses lead to the dashboard', async ({ page, api }) => {
+    await openDashboard(page, api);
+    for (const path of ['/account/charts', '/pockets/IKE/charts', '/compare', '/operations']) {
+      await page.goto(path);
+      await expect.poll(() => currentPath(page), path).toBe('/');
+    }
+  });
+});
 
 test.describe('user isolation', () => {
   test('another user neither sees nor opens a portfolio, in the UI or the API', async ({

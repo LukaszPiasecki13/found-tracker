@@ -1,7 +1,7 @@
 ---
 id: fe-architecture
 status: draft
-last_reviewed: 2026-11-28
+last_reviewed: 2026-11-30
 type: fact
 scope: frontend/architecture
 applies_to:
@@ -22,12 +22,12 @@ React + Vite + TypeScript, MUI (motyw w `lib/theme.ts`), TanStack Query (dane z 
 
 | Katalog | Zawartość |
 |---|---|
-| `pages/` | Strony, ładowane leniwie (`React.lazy` w `App.tsx`), poza `Login/RegisterPage` |
-| `components/` | Komponenty współdzielone, `charts/`, `dialogs/`, `layout/`, `auth/`, tabele |
+| `pages/` | Strony, ładowane leniwie (`React.lazy` w `AppRoutes.tsx`, które trzyma wszystkie trasy), poza `Login/RegisterPage`; wykresy konta, jednego portfela i porównania to jedna strona `ChartsPage` (`/charts`) z dwiema zakładkami |
+| `components/` | Komponenty współdzielone, `charts/` (karty wykresów, widoki `AccountChartsView`, `PocketChartsView`, `ComparisonChartsView`, panele zakładek `PortfolioChartsTab` i `ComparisonTab`, selektory widoku, portfeli i benchmarków), `dialogs/`, `layout/`, `auth/`, tabele |
 | `services/` | Klienci API: `authService`, `pocketService`, `operationService`, `positionService`, `analyticsService`, `bondService`, `importService`, `fxRateService` |
-| `hooks/` | Hooki danych i pomocnicze: `usePockets`, `useOperations`, `usePositions`, `usePocketVectors`, `useNotify`, `usePocketNameParam` |
+| `hooks/` | Hooki danych i pomocnicze: `usePockets`, `useOperations`, `usePositions`, `usePocketVectors`, `usePortfolioChartSeries`, `useChartRange`, `useNotify`, `usePocketNameParam` |
 | `contexts/` | `AuthContext` (sesja) |
-| `lib/` | Logika bez Reacta, z testami: `api.ts` (klient HTTP, odświeżanie tokenu), `errors.ts` (słownik kodów błędów), `queryClient.ts` (retry i unieważnianie), `tokenStorage.ts`, `routes.ts`, `trade.ts`, `dashboard.ts`, `operationForm.ts`, `registration.ts` |
+| `lib/` | Logika bez Reacta, z testami: `api.ts` (klient HTTP, odświeżanie tokenu), `errors.ts` (słownik kodów błędów), `queryClient.ts` (retry i unieważnianie), `tokenStorage.ts`, `routes.ts`, `trade.ts`, `dashboard.ts`, `operationForm.ts`, `registration.ts`, `chartRange.ts` (domyślny start zakresu wykresów), `chartSelection.ts` (limity wyboru, benchmarki) |
 | `utils/` | `formatMoney.ts` (wszystkie formatery `pl-PL`), `portfolioSeries.ts`, `chartData.ts` (wektory API → wiersze wykresów) |
 | `types/api.ts` | Typy odpowiedzi API |
 
@@ -40,6 +40,7 @@ React + Vite + TypeScript, MUI (motyw w `lib/theme.ts`), TanStack Query (dane z 
 - **Podsumowanie kupna i sprzedaży** liczy `lib/trade.ts` tak jak księga backendu (`ledger.py`): `(ilość · cena ± prowizja) · kurs`, prowizja w walucie waloru. Do API idzie `amount` w walucie waloru.
 - **Tabele TanStack.** Kolumny muszą mieć stałą tożsamość (`useMemo` po rzeczy, które się nie zmieniają), a dane zależne od stanu przekazuj przez `table.options.meta`. Inaczej `flexRender` remontuje komórki przy każdej zmianie, a wartość akcesora jest cache'owana w wierszu.
 - **Ikony** importuj per ikona (`@mui/icons-material/Delete`), nie z głównego pakietu (ładuje ~10 tys. plików).
+- **Strona wykresów `/charts`.** Dwie zakładki. „Wykresy”: lista „Widok” z dokładnie jedną pozycją (całe konto albo jeden portfel; benchmarki tylko dla portfela). „Porównanie”: 1–4 portfele (checkboxy) i do 3 benchmarków; bez wybranego portfela jest komunikat zamiast wykresów. Każda zakładka ma własny wybór i własny zakres dat (`useChartRange`); odwiedzona zakładka zostaje zamontowana, więc przełączanie niczego nie zeruje. Stan jest lokalny, bez parametrów w URL; domyślny start zakresu liczy `lib/chartRange.ts` i przelicza się po zmianie wyboru, dopóki użytkownik nie ustawi startu ręcznie. Operacje są dostępne tylko per portfel (`/pockets/:slug/history`).
 - **Klucze danych wykresów** to identyfikatory (`pocket-<id>`), nie nazwy użytkownika; nazwa jest tylko etykietą w legendzie (`labels` w `LineChartCard`).
 
 ## Fakty istotne dla backendu

@@ -45,3 +45,6 @@ __pycache__/
 
 # Project virtualenv (CLAUDE.md: never committed)
 /.venv/
+
+# SDLC pipeline artifacts
+.tmp/

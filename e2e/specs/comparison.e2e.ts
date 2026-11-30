@@ -1,10 +1,13 @@
 import type { Locator, Page, Response } from '@playwright/test';
 import { expect, test, uniqueName, type Api } from './fixtures';
 
-// Portfolio comparison page (`/compare`): several portfolios (and benchmarks) over time.
+// Portfolio comparison on the "Porównanie" tab of the charts page (`/charts`): 1-4 selected
+// portfolios (and benchmarks) over time.
 //
-// The page asks `GET /portfolios/portfolio-vectors` once per selected portfolio (interval 1d,
-// vectors pocket_value_vector, profit_vector, twr_index_vector) and draws three charts:
+// The first tab shows the account or one portfolio's own charts (a vectors request without a
+// `vectors` parameter). The comparison tab asks `GET /portfolios/portfolio-vectors` once per
+// selected portfolio (interval 1d, vectors pocket_value_vector, profit_vector, twr_index_vector)
+// and draws three charts:
 // "Zwrot względny (%)" = (twr_index - 1) * 100, "Wartość portfeli" and "Profit / Loss".
 // Expected numbers are computed from the stub market data (`backend/e2e/stub_market_data.py`):
 //   price(ticker, day) = base * (1 + 0.0005 * days since 2024-01-01), no close on weekends,
@@ -117,14 +120,34 @@ async function seed(api: Api): Promise<Seeded> {
 
 // --- helpers -----------------------------------------------------------------------------
 
-const isVectorsResponse = (name: string) => (response: Response) => {
-  const url = new URL(response.url());
-  return (
-    url.pathname === '/portfolios/portfolio-vectors' &&
-    url.searchParams.get('portfolioName') === name &&
-    response.request().method() === 'GET'
-  );
-};
+/**
+ * Which `portfolio-vectors` request is meant. `pocket`: the single-portfolio view (no `vectors`
+ * parameter) of `name`. `comparison`: the comparison view of `name` (exactly the three vectors).
+ * `comparison+benchmarks`: the one comparison request that carries the benchmarks, whichever
+ * portfolio that is (the first in the list order of the page, not the first ticked).
+ */
+type Variant = 'pocket' | 'comparison' | 'comparison+benchmarks';
+
+const isVectorsResponse =
+  (name: string | null, variant: Variant, requireBenchmarks = false) =>
+  (response: Response) => {
+    const url = new URL(response.url());
+    if (url.pathname !== '/portfolios/portfolio-vectors' || response.request().method() !== 'GET') {
+      return false;
+    }
+    if (name !== null && url.searchParams.get('portfolioName') !== name) return false;
+    const rawVectors = url.searchParams.get('vectors');
+    const vectors = rawVectors === null ? null : (JSON.parse(rawVectors) as string[]);
+    const hasBenchmarks = url.searchParams.has('benchmarks');
+    switch (variant) {
+      case 'pocket':
+        return vectors === null && (!requireBenchmarks || hasBenchmarks);
+      case 'comparison':
+        return vectors !== null && vectors.length === 3 && !vectors.includes('benchmarks');
+      case 'comparison+benchmarks':
+        return vectors !== null && vectors.includes('benchmarks') && hasBenchmarks;
+    }
+  };
 
 const checkbox = (page: Page, name: string): Locator =>
   page.getByRole('checkbox', { name, exact: true });
@@ -137,9 +160,26 @@ const lines = (chart: Locator): Locator => chart.locator('path.recharts-line-cur
 const legendNames = (chart: Locator): Promise<string[]> =>
   chart.locator('.recharts-legend-item-text').allTextContents();
 
-async function openCompare(page: Page): Promise<void> {
-  await page.goto('/compare');
-  await expect(page.getByRole('heading', { name: 'Porównaj portfele' })).toBeVisible();
+/** Opens `/charts` on the first tab (the account or one portfolio). */
+async function openCharts(page: Page): Promise<void> {
+  await page.goto('/charts');
+  await expect(page.getByRole('heading', { name: 'Wykresy', exact: true })).toBeVisible();
+}
+
+/** Opens `/charts` and switches to the comparison tab. */
+async function openComparison(page: Page): Promise<void> {
+  await openCharts(page);
+  await page.getByRole('tab', { name: 'Porównanie', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'Porównanie', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  );
+}
+
+/** Picks a portfolio in the view selector of the first tab. */
+async function chooseView(page: Page, name: string): Promise<void> {
+  await page.getByRole('combobox', { name: 'Widok' }).click();
+  await page.getByRole('option', { name: new RegExp(`^${name} \\(`) }).click();
 }
 
 async function setRange(page: Page, from: string, to: string): Promise<void> {
@@ -147,9 +187,13 @@ async function setRange(page: Page, from: string, to: string): Promise<void> {
   await page.getByLabel('Do', { exact: true }).fill(to);
 }
 
-/** Ticks the portfolios and returns the vectors API response of each. */
-async function select(page: Page, names: string[]): Promise<Record<string, Vectors>> {
-  const waits = names.map((name) => page.waitForResponse(isVectorsResponse(name)));
+/** Ticks the portfolios of the comparison tab and returns the vectors API response of each. */
+async function select(
+  page: Page,
+  names: string[],
+  variant: Variant = 'comparison'
+): Promise<Record<string, Vectors>> {
+  const waits = names.map((name) => page.waitForResponse(isVectorsResponse(name, variant)));
   for (const name of names) await checkbox(page, name).check();
   const responses = await Promise.all(waits);
   const result: Record<string, Vectors> = {};
@@ -224,20 +268,21 @@ async function hoverAt(
 
 // --- tests -------------------------------------------------------------------------------
 
-test.describe('portfolio comparison /compare', () => {
+test.describe('portfolio comparison on /charts', () => {
   test('three portfolios (PLN/CDR, PLN/AAPL, EUR/SAP) over one range: API series match the hand-computed values', async ({
     api,
     appPage,
   }) => {
     const s = await seed(api);
-    await openCompare(appPage);
+    await openComparison(appPage);
     await setRange(appPage, FROM, TO);
 
+    // Only the comparison requests (those with an explicit `vectors` parameter).
     const requests: URL[] = [];
     appPage.on('request', (request) => {
-      if (request.url().includes('/portfolios/portfolio-vectors')) {
-        requests.push(new URL(request.url()));
-      }
+      if (!request.url().includes('/portfolios/portfolio-vectors')) return;
+      const url = new URL(request.url());
+      if (url.searchParams.get('vectors') !== null) requests.push(url);
     });
     const data = await select(appPage, [s.alpha, s.beta, s.gamma]);
 
@@ -288,7 +333,7 @@ test.describe('portfolio comparison /compare', () => {
     appPage,
   }) => {
     const s = await seed(api);
-    await openCompare(appPage);
+    await openComparison(appPage);
     await setRange(appPage, FROM, TO);
     await select(appPage, [s.alpha, s.beta, s.gamma]);
 
@@ -341,7 +386,7 @@ test.describe('portfolio comparison /compare', () => {
       fx_rate: 4.4,
     });
 
-    await openCompare(appPage);
+    await openComparison(appPage);
     await setRange(appPage, FROM, TO);
     const data = await select(appPage, [s.gamma, big.name]);
     const eur = data[s.gamma] as Vectors;
@@ -378,7 +423,7 @@ test.describe('portfolio comparison /compare', () => {
     appPage,
   }) => {
     const s = await seed(api);
-    await openCompare(appPage);
+    await openComparison(appPage);
     await setRange(appPage, FROM, TO);
     await select(appPage, [s.alpha, s.beta, s.gamma, s.delta]);
 
@@ -419,25 +464,53 @@ test.describe('portfolio comparison /compare', () => {
     expect(reversed.status()).toBe(400);
     expect(((await reversed.json()) as { code: string }).code).toBe('INVALID_DATE_RANGE');
 
-    await openCompare(appPage);
+    await openComparison(appPage);
     await expect(appPage.getByRole('button', { name: /interwał|interval/i })).toHaveCount(0);
   });
 
-  test('selection and date range survive a reload (URL as the source of truth, docs: "/compare")', async ({
+  test('the page state is local: nothing goes into the URL and a reload shows the account', async ({
     api,
     appPage,
   }) => {
-    // docs/research/00_analiza_koncowa.md: "URL jest źródłem prawdy o zakresie".
     const s = await seed(api);
-    await openCompare(appPage);
+    await openComparison(appPage);
+    await setRange(appPage, FROM, TO);
+    await select(appPage, [s.alpha, s.beta]);
+    expect(new URL(appPage.url()).search).toBe('');
+
+    await appPage.reload();
+    await expect(appPage.getByRole('tab', { name: 'Wykresy', exact: true })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+    await expect(card(appPage, 'Wartość konta i wpłaty netto')).toBeVisible();
+    await appPage.getByRole('tab', { name: 'Porównanie', exact: true }).click();
+    await expect(checkbox(appPage, s.alpha)).not.toBeChecked();
+    await expect(checkbox(appPage, s.beta)).not.toBeChecked();
+  });
+
+  test('switching tabs keeps the selection and the range of each tab', async ({ api, appPage }) => {
+    const s = await seed(api);
+    await openComparison(appPage);
     await setRange(appPage, FROM, TO);
     await select(appPage, [s.alpha, s.beta]);
 
-    await appPage.reload();
-    await expect(appPage.getByLabel('Od', { exact: true })).toHaveValue(FROM);
-    await expect(appPage.getByLabel('Do', { exact: true })).toHaveValue(TO);
+    await appPage.getByRole('tab', { name: 'Wykresy', exact: true }).click();
+    await expect(card(appPage, 'Wartość konta i wpłaty netto')).toBeVisible();
+    await expect(appPage.getByLabel('Od', { exact: true })).not.toHaveValue(FROM);
+
+    await appPage.getByRole('tab', { name: 'Porównanie', exact: true }).click();
     await expect(checkbox(appPage, s.alpha)).toBeChecked();
     await expect(checkbox(appPage, s.beta)).toBeChecked();
+    await expect(appPage.getByLabel('Od', { exact: true })).toHaveValue(FROM);
+  });
+
+  test('with no portfolio the tab asks for one', async ({ api, appPage }) => {
+    const s = await seed(api);
+    await openComparison(appPage);
+    await expect(appPage.getByText('Wybierz co najmniej jeden portfel.')).toBeVisible();
+    await checkbox(appPage, s.alpha).check();
+    await expect(appPage.getByText('Wybierz co najmniej jeden portfel.')).toHaveCount(0);
   });
 
   test.describe('benchmarks', () => {
@@ -446,20 +519,48 @@ test.describe('portfolio comparison /compare', () => {
       appPage,
     }) => {
       const s = await seed(api);
-      await openCompare(appPage);
+      await openCharts(appPage);
       await setRange(appPage, FROM, TO);
-      await select(appPage, [s.alpha]);
-      const wait = appPage.waitForResponse(isVectorsResponse(s.alpha));
+      await chooseView(appPage, s.alpha);
+      const wait = appPage.waitForResponse(isVectorsResponse(s.alpha, 'pocket', true));
       await appPage.getByRole('checkbox', { name: 'S&P500' }).check();
-      const body = (await (await wait).json()) as Vectors;
+      const response = await wait;
+      const body = (await response.json()) as Vectors;
+      expect(new URL(response.url()).searchParams.get('benchmarks')).toBe('["sp500"]');
 
       // ADR-0008: benchmarks are normalised to 1.0 at the range start. The stub knows ^GSPC
       // (USD 4700 * (1 + 0.0005 d)) and USD->PLN is the constant 4: in a PLN portfolio the
       // index on day 0 must still be 1.0 (0% on the chart), not 4.0 (+300%).
       expect(body.benchmarks?.['sp500']?.[0]).toBeCloseTo(1, 9);
-      const returnCard = card(appPage, RETURN_CARD);
+      // One portfolio: the benchmark joins the return line of the portfolio's own return card.
+      const returnCard = card(appPage, 'Zwrot (%)');
       await expect(lines(returnCard)).toHaveCount(2);
       expect(await legendNames(returnCard)).toContain('S&P500');
+    });
+
+    test('with two portfolios the benchmark joins the comparison return chart', async ({
+      api,
+      appPage,
+    }) => {
+      const s = await seed(api);
+      await openComparison(appPage);
+      await setRange(appPage, FROM, TO);
+      await select(appPage, [s.alpha, s.beta]);
+      // The benchmarks ride on the first portfolio of the page's list (newest first), so the
+      // request is matched by its parameters, not by a portfolio name.
+      const wait = appPage.waitForResponse(isVectorsResponse(null, 'comparison+benchmarks'));
+      await appPage.getByRole('checkbox', { name: 'S&P500' }).check();
+      const body = (await (await wait).json()) as Vectors;
+      expect(body.benchmarks?.['sp500']?.[0]).toBeCloseTo(1, 9);
+
+      const returnCard = card(appPage, RETURN_CARD);
+      await expect(lines(returnCard)).toHaveCount(3);
+      expect(await legendNames(returnCard)).toContain('S&P500');
+    });
+
+    test('there is no benchmark selector for the whole account', async ({ appPage }) => {
+      await openCharts(appPage);
+      await expect(appPage.getByRole('checkbox', { name: 'S&P500' })).toHaveCount(0);
     });
   });
 });

@@ -16,7 +16,6 @@ import {
 import AddIcon from '@mui/icons-material/Add';
 import RemoveIcon from '@mui/icons-material/Remove';
 import EditIcon from '@mui/icons-material/Edit';
-import ChartIcon from '@mui/icons-material/ShowChart';
 import HistoryIcon from '@mui/icons-material/History';
 import WalletIcon from '@mui/icons-material/AccountBalance';
 import ImportIcon from '@mui/icons-material/CloudUpload';
@@ -100,12 +99,6 @@ const PocketDetailsPage: React.FC = () => {
         <ButtonGroup variant="outlined">
           <Button startIcon={<EditIcon />} onClick={() => setOpenEditDialog(true)}>
             Edytuj
-          </Button>
-          <Button
-            startIcon={<ChartIcon />}
-            onClick={() => navigate(pocketPath(pocket.name, 'charts'))}
-          >
-            Wykresy
           </Button>
           <Button
             startIcon={<HistoryIcon />}
