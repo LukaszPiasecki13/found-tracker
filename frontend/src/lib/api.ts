@@ -2,6 +2,7 @@ import axios, { AxiosError } from 'axios';
 import type { InternalAxiosRequestConfig } from 'axios';
 import type { ApiError } from '../types/api';
 import { tokenStorage } from './tokenStorage';
+import { attachBackendWakeupInterceptors } from './backendWakeup';
 
 const API_URL = import.meta.env.VITE_API_URL;
 
@@ -11,6 +12,9 @@ const api = axios.create({
     'Content-Type': 'application/json',
   },
 });
+
+// Shows the "server is starting" notice when the free host is slow to wake up.
+attachBackendWakeupInterceptors(api);
 
 // Request interceptor to add auth token
 api.interceptors.request.use((config: InternalAxiosRequestConfig) => {

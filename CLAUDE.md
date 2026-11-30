@@ -63,9 +63,8 @@ Docelowa architektura: Layered Modular Monolith wzorowany na projekcie
 
 **Git.** Na gałęziach roboczych (nie `main`/`master`) agent może bez pytania tworzyć gałęzie,
 robić `add`, `commit`, `push`, `merge origin/main` do swojej gałęzi, `fetch`, `pull`, `stash`,
-`checkout`/`switch` oraz otwierać PR. Zmiany na `main`/`master` blokuje hook
-`.claude/protect_main.py` (commit, merge, rebase, push, edycje plików, scalenie PR i zapis na
-`main` przez GitHub MCP) — PR do `main` scala człowiek. Operacje destrukcyjne (`rebase`,
+`checkout`/`switch` oraz otwierać PR. Żaden hook nie chroni `main`/`master` — PR do `main`
+scala człowiek. Operacje destrukcyjne (`rebase`,
 `reset`, `clean`, `push --force`, `filter-branch`) wymagają wyraźnej zgody w rozmowie lub są
 zabronione w `.claude/settings.json`.
 
