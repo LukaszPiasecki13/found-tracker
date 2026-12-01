@@ -119,8 +119,10 @@ class StoredSeriesReader:
                 continue
             points = self._points(rows[portfolio.id])
             if end.date() >= today:
-                points[today] = self._today_point(
-                    portfolio, operations, today, quotes, rates
+                points.update(
+                    self._tail_points(
+                        portfolio, operations, (today, end.date()), quotes, rates
+                    )
                 )
             result[portfolio.id] = StoredVectors(
                 start, length, portfolio.base_currency.code, points
@@ -171,20 +173,27 @@ class StoredSeriesReader:
         }
         return self._prices.latest_quotes(list(assets.values())) if assets else {}
 
-    def _today_point(
+    def _tail_points(
         self,
         portfolio: Portfolio,
         operations: list[Operation],
-        today: date,
+        span: tuple[date, date],
         quotes: Mapping[int, PriceQuote],
         rates: dict[tuple[str, str], Decimal],
-    ) -> DayPoint:
-        """Today as one more day built from the latest stored quotes and rates, no
-        matter how old (the provider is not asked). Raises StoredSeriesUnavailable
-        for a held asset without a quote, or a foreign one without a rate."""
+    ) -> dict[date, DayPoint]:
+        """Today, and the days of the range after it, built (not stored) from the
+        latest stored quotes and rates, no matter how old (the provider is not
+        asked): the market is taken to stand still, so only an operation dated
+        after today moves a later day. Raises StoredSeriesUnavailable for a held
+        asset without a quote, or a foreign one without a rate."""
+        today, last = span
+        days = [today + timedelta(days=n) for n in range((last - today).days + 1)]
         assets = assets_of(operations)
         foreign = foreign_assets(portfolio, assets)
-        closes = {asset_id: {today: quote.close} for asset_id, quote in quotes.items()}
+        closes = {
+            asset_id: dict.fromkeys(days, quote.close)
+            for asset_id, quote in quotes.items()
+        }
         asset_rates: dict[int, dict[date, Decimal]] = {}
         base = portfolio.base_currency.code
         for asset in assets:
@@ -196,19 +205,19 @@ class StoredSeriesReader:
                     rates[pair] = self._fx_rates.get_rate(*pair, today).rate
                 except RateMissingError as err:
                     raise StoredSeriesUnavailable("missing_rate") from err
-            asset_rates[asset.id] = {today: rates[pair]}
-        [row] = DailySeriesBuilder().build(
+            asset_rates[asset.id] = dict.fromkeys(days, rates[pair])
+        built = DailySeriesBuilder().build(
             dated_operations(operations),
             closes,
             asset_rates,
             start=today,
-            end=today,
+            end=last,
             foreign=foreign,
         )
-        return self._today_from(row)
+        return {row.day: self._point_of(row) for row in built}
 
     @staticmethod
-    def _today_from(row: SeriesRow) -> DayPoint:
+    def _point_of(row: SeriesRow) -> DayPoint:
         point = _point(
             row.holdings_value,
             row.net_deposits,

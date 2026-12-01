@@ -40,7 +40,6 @@ from app.modules.portfolios.domain import (
     DailySnapshotBuilder,
     DatedOperation,
     PortfolioDomainError,
-    SeriesRow,
     external_flow,
     return_pct,
     twr_method,
@@ -498,14 +497,14 @@ class SnapshotService:
             else self._daily.last_row(portfolio.id, before=portfolio.dirty_from)
         )
         first = kept.day + _ONE_DAY if kept is not None else first_day
-        series: list[SeriesRow] = []
+        rates_unavailable = False
         if first <= yesterday:
             if assets:
                 # Provider closes are fetched, and committed, before the row lock.
                 self._market_data.backfill_closes(
                     assets, first - _LOOKBACK, yesterday + _ONE_DAY
                 )
-            series = self._series.prepare(portfolio, first, yesterday)
+            rates_unavailable = self._series.prepare(portfolio, first, yesterday)
         dirty_seen = portfolio.dirty_from
         with self._daily.transaction():
             self._portfolios.lock_owned(portfolio.id, portfolio.owner_id)
@@ -531,6 +530,9 @@ class SnapshotService:
             # nothing is left to build up to yesterday.
             stale = min(start, fresh.dirty_from or start)
             self._daily.delete_from(portfolio.id, stale)
+            series = self._series.build(
+                portfolio, history, start, yesterday, unavailable=rates_unavailable
+            )
             self._series.store_rows(portfolio.id, rows, series)
             fresh.dirty_from = None
             self._series.settle(fresh, rows, series, full=full, today=self._today())

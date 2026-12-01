@@ -465,3 +465,17 @@ def test_stored_rate_vector_needs_observed_rates_not_just_todays_synthetic_one()
         stored_rate_vector(fx, "USD", "PLN", _midnight(date(2025, 1, 2)), 5)
 
     assert raised.value.reason == "account_rate_missing"
+
+
+def test_days_after_today_hold_the_market_still_but_count_later_operations(
+    fixture: Fixture,
+) -> None:
+    fixture.history.append(
+        _operation(TODAY + timedelta(days=2), operation_type="deposit", amount=D("500"))
+    )
+
+    vectors = fixture.read(_portfolio(), TODAY, TODAY + timedelta(days=3))
+
+    # Today and tomorrow stand still; the deposit dated the day after tomorrow counts
+    # from its own day, as the calculator counts it.
+    assert vectors.net_deposits().tolist() == [1000.0, 1000.0, 1500.0, 1500.0]

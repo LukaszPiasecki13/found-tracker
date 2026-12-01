@@ -3,9 +3,11 @@
 `SnapshotService._rebuild` rebuilds `portfolios_daily` for a portfolio; the four
 running series the charts are made of (`SeriesRow`) are written in the same pass.
 `DailySeriesWriter.prepare` runs before the portfolio's row lock, like the provider
-closes do: it loads the history, stores the provider's exchange rates when the
-stored ones fall short and returns the series. `store_rows` is the write under the
-lock. The writer knows nothing of `SnapshotService`.
+closes do: it stores the provider's exchange rates when the stored ones fall short.
+Under the lock `build` makes the series from the same history the daily rows are
+built from (a write that lands between the two must not split them) and the stored
+prices and rates, and `store_rows` writes them. The writer knows nothing of
+`SnapshotService`.
 
 The inputs are filled the way the vector calculator fills them (`VectorCalculator`):
 a close or a rate missing for a day is carried forward, a leading gap is carried in
@@ -218,15 +220,15 @@ class DailySeriesWriter:
         self._rows = rows
         self._market_data = market_data
 
-    def prepare(self, portfolio: Portfolio, start: date, end: date) -> list[SeriesRow]:
-        """The series of `start..end`, before the portfolio is locked: stores the
-        provider's exchange rates where the stored ones do not reach `start`
-        (`backfill_fx_history` commits on its own), then builds the series. Stores
-        nothing itself. A provider that cannot be reached leaves every day's holdings
-        `None` - the series are then incomplete, the daily rows are not affected."""
+    def prepare(self, portfolio: Portfolio, start: date, end: date) -> bool:
+        """Before the portfolio is locked: store the provider's exchange rates of
+        `start..end` where the stored ones do not reach `start`
+        (`backfill_fx_history` commits on its own). `True` when the provider could
+        not be reached for some pair: the series are then built with unknown
+        holdings (`build(..., unavailable=True)`), the daily rows are not affected."""
         history = self._operations.list_by_portfolio(portfolio.id)
         if not history:
-            return []
+            return False
         base = portfolio.base_currency.code
         unavailable = False
         for code in self._rows.rate_gaps(portfolio, history, start, end):
@@ -237,6 +239,22 @@ class DailySeriesWriter:
             except MarketDataUnavailableError:
                 logger.info("Rates %s/%s not fetched", code, base, exc_info=True)
                 unavailable = True
+        return unavailable
+
+    def build(
+        self,
+        portfolio: Portfolio,
+        history: list[Operation],
+        start: date,
+        end: date,
+        *,
+        unavailable: bool = False,
+    ) -> list[SeriesRow]:
+        """The series of `start..end` from `history` (the one the daily rows are
+        built from) and the stored closes and rates. Stores nothing. `unavailable`
+        (what `prepare` returned) leaves every day's holdings `None`."""
+        if not history or start > end:
+            return []
         series = self._rows.build(portfolio, history, start, end)
         if unavailable:
             return [replace(item, holdings_value=None) for item in series]

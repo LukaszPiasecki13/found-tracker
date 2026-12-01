@@ -1145,7 +1145,7 @@ def test_writer_fills_weekend_and_holiday_inputs(
         market_data,
     )
 
-    result = writer.prepare(portfolio, saturday, monday)
+    result = writer.build(portfolio, history, saturday, monday)
 
     assert [row.day for row in result] == [saturday, sunday, monday]
     # Friday's close and rate carry over the weekend; Monday has its own.
@@ -1156,13 +1156,15 @@ def test_writer_fills_weekend_and_holiday_inputs(
     ]
 
 
-def test_prepare_backfills_fx_before_lock_and_returns_series(
+def test_prepare_backfills_fx_before_lock_and_the_series_follow_the_locked_history(
     service: SnapshotService,
     portfolio: Any,
     history: list[SimpleNamespace],
     market_data: MagicMock,
     fx_rates: MagicMock,
     portfolio_repo: MagicMock,
+    operation_repo: MagicMock,
+    stored: list[PortfolioDaily],
 ) -> None:
     foreign = SimpleNamespace(id=6, currency_id=2, currency=SimpleNamespace(code="USD"))
     history[:] = [
@@ -1182,10 +1184,23 @@ def test_prepare_backfills_fx_before_lock_and_returns_series(
     order: list[str] = []
     market_data.backfill_fx_history.side_effect = lambda *a: order.append("fx")
     portfolio_repo.lock_owned.side_effect = lambda *a: order.append("lock")
+    # A write lands after the provider was asked and before the lock is taken: the
+    # series follow the history the rows are built from, not the one before.
+    late = _deposit(date(2026, 1, 6), "500", operation_id=9)
+    reads = {"count": 0}
+
+    def list_history(_: int) -> list[SimpleNamespace]:
+        reads["count"] += 1
+        return [*history, late] if order.count("lock") else list(history)
+
+    operation_repo.list_by_portfolio.side_effect = list_history
 
     service.refresh(portfolio)
 
     assert order == ["fx", "lock"]
+    assert [row.net_deposits for row in stored] == [D("4000"), D("4500")] + [
+        D("4500")
+    ] * 2
     [call] = market_data.backfill_fx_history.call_args_list
     assert call.args[:2] == ("USD", "PLN")
     assert call.args[2:] == (date(2026, 1, 5) - timedelta(days=7), TODAY)
@@ -1223,9 +1238,15 @@ def test_prepare_returns_null_series_when_fx_provider_unavailable(
         market_data,
     )
 
-    # The stored rate starts after the range does, so the provider is asked.
-    result = writer.prepare(portfolio, date(2026, 1, 1), date(2026, 1, 8))
+    ops = operation_repo.list_by_portfolio(1)
 
+    # The stored rate starts after the range does, so the provider is asked.
+    unavailable = writer.prepare(portfolio, date(2026, 1, 1), date(2026, 1, 8))
+    result = writer.build(
+        portfolio, ops, date(2026, 1, 1), date(2026, 1, 8), unavailable=unavailable
+    )
+
+    assert unavailable is True
     assert [row.holdings_value for row in result] == [None] * 8
     assert result[-1].net_deposits == D("4000")
 
