@@ -49,7 +49,7 @@ from app.modules.portfolios.schemas.operations import (
     OperationCreateRequest,
     OperationUpdateRequest,
 )
-from app.modules.portfolios.services.snapshots import operation_day
+from app.modules.portfolios.services.portfolio_history import operation_day
 
 logger = logging.getLogger(__name__)
 

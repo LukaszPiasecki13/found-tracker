@@ -9,6 +9,7 @@ from app.modules.assets.services import (
 )
 from app.modules.portfolios import wiring
 from app.modules.portfolios.domain import (
+    DailySeriesBuilder,
     DailySnapshotBuilder,
     PortfolioLedger,
     PortfolioValuator,
@@ -19,6 +20,10 @@ from app.modules.portfolios.services import (
     OperationService,
     PortfolioService,
     PositionService,
+)
+from app.modules.portfolios.services.daily_series import (
+    DailySeriesWriter,
+    SeriesRowsBuilder,
 )
 from app.modules.portfolios.services.imports import ImportService
 from app.modules.portfolios.services.snapshots import SnapshotService
@@ -92,3 +97,11 @@ def test_the_return_is_computed_by_a_snapshot_service_on_the_request_session() -
     assert isinstance(snapshots._market_data, MarketDataService)
     assert isinstance(snapshots._builder, DailySnapshotBuilder)
     assert isinstance(snapshots._builder._ledger, PortfolioLedger)
+    series = snapshots._series
+    assert isinstance(series, DailySeriesWriter)
+    assert series._daily.session is session
+    assert series._operations.session is session
+    assert isinstance(series._rows, SeriesRowsBuilder)
+    assert isinstance(series._rows._builder, DailySeriesBuilder)
+    assert isinstance(series._rows._prices, PriceService)
+    assert isinstance(series._market_data, MarketDataService)

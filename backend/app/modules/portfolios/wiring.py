@@ -13,6 +13,7 @@ from app.core.import_parser import ImportParser
 from app.infrastructure.import_parsers import BosParser, XtbParser
 from app.modules.assets import wiring as assets_wiring
 from app.modules.portfolios.domain import (
+    DailySeriesBuilder,
     DailySnapshotBuilder,
     PortfolioLedger,
     PortfolioValuator,
@@ -25,6 +26,10 @@ from app.modules.portfolios.repositories.portfolios import PortfolioRepository
 from app.modules.portfolios.repositories.positions import PositionRepository
 from app.modules.portfolios.services.account_metrics import AccountMetricsService
 from app.modules.portfolios.services.currency_split import CurrencySplitService
+from app.modules.portfolios.services.daily_series import (
+    DailySeriesWriter,
+    SeriesRowsBuilder,
+)
 from app.modules.portfolios.services.fx import FxMapBuilder, FxRateService
 from app.modules.portfolios.services.imports import ImportService
 from app.modules.portfolios.services.metrics import MetricsService
@@ -44,6 +49,26 @@ def build_portfolio_ledger() -> PortfolioLedger:
 
 def build_daily_snapshot_builder() -> DailySnapshotBuilder:
     return DailySnapshotBuilder(build_portfolio_ledger())
+
+
+def build_daily_series_builder() -> DailySeriesBuilder:
+    return DailySeriesBuilder()
+
+
+def build_daily_series_writer(session: Session) -> DailySeriesWriter:
+    """Writes the chart series next to the daily rows (ADR-0025): reads the stored
+    closes and rates through the `assets` services, fetches rates through
+    `MarketDataService` before the portfolio is locked."""
+    return DailySeriesWriter(
+        DailyRepository(session),
+        OperationRepository(session),
+        SeriesRowsBuilder(
+            build_daily_series_builder(),
+            assets_wiring.build_price_service(session),
+            assets_wiring.build_fx_rate_service(session),
+        ),
+        assets_wiring.build_market_data_service(session),
+    )
 
 
 def build_fx_map_builder(session: Session) -> FxMapBuilder:
@@ -67,6 +92,7 @@ def build_snapshot_service(session: Session) -> SnapshotService:
         assets_wiring.build_price_service(session),
         assets_wiring.build_market_data_service(session),
         build_daily_snapshot_builder(),
+        build_daily_series_writer(session),
     )
 
 
