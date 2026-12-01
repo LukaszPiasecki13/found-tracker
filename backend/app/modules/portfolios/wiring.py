@@ -39,6 +39,7 @@ from app.modules.portfolios.services.operations import OperationService
 from app.modules.portfolios.services.portfolios import PortfolioService
 from app.modules.portfolios.services.positions import PositionService
 from app.modules.portfolios.services.snapshots import SnapshotService
+from app.modules.portfolios.services.stored_series import StoredSeriesReader
 
 
 def build_portfolio_valuator() -> PortfolioValuator:
@@ -157,6 +158,19 @@ def build_import_service(session: Session) -> ImportService:
     )
 
 
+def build_stored_series_reader(session: Session) -> StoredSeriesReader:
+    """Reads the charts' vectors from the stored daily rows (ADR-0025): the rows
+    through `DailyRepository`, today's point from the latest stored quotes and
+    rates through the `assets` services - never from the provider."""
+    return StoredSeriesReader(
+        DailyRepository(session),
+        OperationRepository(session),
+        assets_wiring.build_price_service(session),
+        assets_wiring.build_fx_rate_service(session),
+        build_market_change_service(session),
+    )
+
+
 def build_metrics_service(session: Session) -> MetricsService:
     """Stored prices and rates (DEC-01) through the `assets` services; the provider
     only through `MarketDataService`, for a backfill or a stale current value (DEC-03,
@@ -168,6 +182,8 @@ def build_metrics_service(session: Session) -> MetricsService:
         assets_wiring.build_price_service(session),
         assets_wiring.build_fx_rate_service(session),
         asset_service=assets_wiring.build_asset_service(session),
+        portfolio_repo=PortfolioRepository(session),
+        reader=build_stored_series_reader(session),
     )
 
 
@@ -180,6 +196,8 @@ def build_account_metrics_service(session: Session) -> AccountMetricsService:
         assets_wiring.build_market_data_service(session),
         assets_wiring.build_price_service(session),
         assets_wiring.build_fx_rate_service(session),
+        portfolio_repo=PortfolioRepository(session),
+        reader=build_stored_series_reader(session),
     )
 
 

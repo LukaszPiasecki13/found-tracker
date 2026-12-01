@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from app.core.errors import register_error_handlers
 from app.modules.assets import entrypoints as assets_entrypoints
 from app.modules.assets.dependencies import get_daily_refresh_service
+from app.modules.portfolios import entrypoints
 from app.modules.portfolios.api import (
     fx_rates_router,
     metrics_router,
@@ -22,11 +23,13 @@ from app.modules.portfolios.api import (
     router,
 )
 from app.modules.portfolios.dependencies import (
+    get_account_metrics_service,
     get_fx_rate_service,
     get_metrics_service,
     get_operation_service,
     get_portfolio_service,
     get_position_service,
+    start_daily_refresh,
 )
 from app.modules.portfolios.exceptions import (
     OperationRejectedError,
@@ -38,9 +41,12 @@ from app.modules.portfolios.schemas.fx_rates import FxRateResponse
 from app.modules.portfolios.schemas.metrics import PortfolioVectorsResponse
 from app.modules.portfolios.schemas.portfolios import PortfolioSummaryResponse
 from app.modules.portfolios.schemas.positions import PositionResponse
+from app.modules.portfolios.services.metrics import VectorsOutcome
 from app.modules.security.dependencies import get_current_user
 
-USER = SimpleNamespace(id=7, email="user@example.com", is_active=True)
+USER = SimpleNamespace(
+    id=7, email="user@example.com", is_active=True, base_currency_id=None
+)
 NOW = datetime(2026, 1, 2, tzinfo=UTC)
 D = Decimal
 
@@ -68,6 +74,7 @@ class Services(SimpleNamespace):
     positions: MagicMock
     operations: MagicMock
     metrics: MagicMock
+    account_metrics: MagicMock
     fx_rates: MagicMock
 
 
@@ -78,6 +85,7 @@ def services() -> Services:
         positions=MagicMock(),
         operations=MagicMock(),
         metrics=MagicMock(),
+        account_metrics=MagicMock(),
         fx_rates=MagicMock(),
     )
 
@@ -96,6 +104,9 @@ def build_client(
     app.dependency_overrides[get_position_service] = lambda: services.positions
     app.dependency_overrides[get_operation_service] = lambda: services.operations
     app.dependency_overrides[get_metrics_service] = lambda: services.metrics
+    app.dependency_overrides[get_account_metrics_service] = lambda: (
+        services.account_metrics
+    )
     app.dependency_overrides[get_fx_rate_service] = lambda: services.fx_rates
     not_due = MagicMock()
     not_due.claim.return_value = False  # the day's refresh is already claimed
@@ -166,7 +177,9 @@ def test_static_paths_are_never_captured_by_portfolio_id(
 ) -> None:
     services.positions.list_valued.return_value = []
     services.operations.list_operations.return_value = []
-    services.metrics.portfolio_vectors.return_value = PortfolioVectorsResponse({})
+    services.metrics.portfolio_vectors.return_value = VectorsOutcome(
+        PortfolioVectorsResponse({})
+    )
     client = build_client(services, routers=routers)
 
     assert client.get("/portfolios/positions?portfolio_name=Main").json() == []
@@ -620,12 +633,14 @@ def test_update_and_delete_operation(services: Services) -> None:
 
 
 def test_vectors_pass_the_frontends_camel_case_parameters(services: Services) -> None:
-    services.metrics.portfolio_vectors.return_value = PortfolioVectorsResponse(
-        {
-            "date": [datetime(2025, 1, 1), datetime(2025, 1, 2)],
-            "pocket_value_vector": [10.0, 11.5],
-            "assets": {"AAA": [1.0, 2.0]},
-        }
+    services.metrics.portfolio_vectors.return_value = VectorsOutcome(
+        PortfolioVectorsResponse(
+            {
+                "date": [datetime(2025, 1, 1), datetime(2025, 1, 2)],
+                "pocket_value_vector": [10.0, 11.5],
+                "assets": {"AAA": [1.0, 2.0]},
+            }
+        )
     )
 
     response = build_client(services).get(
@@ -653,6 +668,50 @@ def test_vectors_pass_the_frontends_camel_case_parameters(services: Services) ->
         "2025-01-02",
     )
     assert query.vectors == '["pocket_value_vector","assets"]'
+
+
+@pytest.mark.parametrize("path", ["portfolio-vectors", "account-vectors"])
+def test_vectors_endpoint_plans_refresh_when_needed(
+    services: Services, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    scheduled: list[int | None] = []
+    monkeypatch.setattr(
+        entrypoints,
+        "refresh_snapshots",
+        lambda owner_id=None, *_: scheduled.append(owner_id),
+    )
+    empty = PortfolioVectorsResponse({})
+    services.metrics.portfolio_vectors.return_value = VectorsOutcome(empty, True)
+    services.account_metrics.account_vectors.return_value = VectorsOutcome(empty, True)
+    client = build_client(services)
+
+    stale = client.get(f"/portfolios/{path}")
+    services.metrics.portfolio_vectors.return_value = VectorsOutcome(empty, False)
+    services.account_metrics.account_vectors.return_value = VectorsOutcome(empty, False)
+    fresh = client.get(f"/portfolios/{path}")
+
+    assert (stale.status_code, fresh.status_code) == (200, 200)
+    assert stale.json() == fresh.json() == {}
+    # Only the response that needed a rebuild scheduled one, for the caller.
+    assert scheduled == [7]
+
+
+def test_an_unknown_portfolio_name_is_a_404_with_a_code(services: Services) -> None:
+    services.metrics.portfolio_vectors.side_effect = PortfolioNotFoundError
+
+    response = build_client(services).get(
+        "/portfolios/portfolio-vectors", params={"portfolioName": "Nope"}
+    )
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "PORTFOLIO_NOT_FOUND"
+
+
+def test_vectors_endpoints_keep_start_daily_refresh_dependency() -> None:
+    for path in ("/portfolios/portfolio-vectors", "/portfolios/account-vectors"):
+        [route] = [r for r in router.routes if getattr(r, "path", None) == path]
+        calls = [d.dependency for d in route.dependencies]  # type: ignore[attr-defined]
+        assert start_daily_refresh in calls
 
 
 # --- FX rate ---

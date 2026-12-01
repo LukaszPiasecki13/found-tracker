@@ -6,7 +6,7 @@ Expected vectors are worked out by hand from the rules the Django
 """
 
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from itertools import count
 from types import SimpleNamespace
@@ -21,6 +21,7 @@ from app.modules.portfolios.exceptions import (
     InvalidDateRangeError,
     InvalidVectorsError,
     MixedBaseCurrenciesError,
+    PortfolioNotFoundError,
     PriceDataMissingError,
     UnsupportedIntervalError,
 )
@@ -329,7 +330,11 @@ DIVIDEND_INCOME = [0.0, 0.0, 0.0, 0.0, 0.0, 3.0, 3.0]
 def test_all_vectors_by_default(
     operation_repo: MagicMock, operations: list, prices: FakePrices
 ) -> None:
-    result = _service(operation_repo, operations, prices).portfolio_vectors(7, _query())
+    result = (
+        _service(operation_repo, operations, prices)
+        .portfolio_vectors(7, _query())
+        .response
+    )
 
     body = result.model_dump(mode="json")
     operation_repo.list_by_owner.assert_called_once_with(7, portfolio_name="Main")
@@ -381,8 +386,10 @@ def test_dividend_income_vector_with_fx_rate(
         _op("dividend", _at(3), ticker="AAA", amount="5", fee="1", fx_rate="4"),
     ]
 
-    body = _service(operation_repo, operations, prices).portfolio_vectors(
-        1, _query('["dividend_income_vector"]', end="2025-01-03")
+    body = (
+        _service(operation_repo, operations, prices)
+        .portfolio_vectors(1, _query('["dividend_income_vector"]', end="2025-01-03"))
+        .response
     )
 
     assert body.root["dividend_income_vector"] == [0.0, 0.0, 20.0]
@@ -397,8 +404,10 @@ def test_negative_transaction_cost_from_profitable_sell(
         _op("sell", _at(3), ticker="AAA", quantity="10", price="120", fee="5"),
     ]
 
-    body = _service(operation_repo, operations, prices).portfolio_vectors(
-        1, _query('["transaction_cost_vector"]', end="2025-01-03")
+    body = (
+        _service(operation_repo, operations, prices)
+        .portfolio_vectors(1, _query('["transaction_cost_vector"]', end="2025-01-03"))
+        .response
     )
 
     assert body.root["transaction_cost_vector"] == [0.0, 1010.0, -185.0]
@@ -419,7 +428,11 @@ def test_only_requested_vectors_unknown_names_skipped(
 ) -> None:
     query = _query('["free_cash_vector", "nope", 3, "free_cash_vector"]')
 
-    body = _service(operation_repo, operations, prices).portfolio_vectors(1, query)
+    body = (
+        _service(operation_repo, operations, prices)
+        .portfolio_vectors(1, query)
+        .response
+    )
 
     assert set(body.root) == {"date", "free_cash_vector"}
     assert prices.calls == []  # no asset vector asked for, no price fetched
@@ -428,8 +441,10 @@ def test_only_requested_vectors_unknown_names_skipped(
 def test_a_request_naming_only_unknown_vectors_gets_only_dates(
     operation_repo: MagicMock, operations: list, prices: FakePrices
 ) -> None:
-    body = _service(operation_repo, operations, prices).portfolio_vectors(
-        1, _query("[1]")
+    body = (
+        _service(operation_repo, operations, prices)
+        .portfolio_vectors(1, _query("[1]"))
+        .response
     )
 
     assert set(body.root) == {"date"}
@@ -441,7 +456,11 @@ def test_weekend_end_carries_the_friday_close_without_current_price(
     operations = [_op("buy", _at(2), ticker="AAA", quantity="1", price="1")]
     query = _query('["assets"]', start="2025-01-02", end="2025-01-05")  # Sunday
 
-    body = _service(operation_repo, operations, prices).portfolio_vectors(1, query)
+    body = (
+        _service(operation_repo, operations, prices)
+        .portfolio_vectors(1, query)
+        .response
+    )
 
     assert body.root["assets"] == {"AAA": [21.0, 22.0, 22.0, 22.0]}
     assert ("current", "AAA") not in prices.calls
@@ -460,8 +479,12 @@ def test_a_range_opening_on_a_weekend_starts_from_the_friday_close(
     )
 
     # 2025-01-04 is a Saturday: the first day is worth the Friday close, not Monday's.
-    result = _service(operation_repo, held, prices).portfolio_vectors(
-        7, _query('["assets"]', start="2025-01-04", end="2025-01-06")
+    result = (
+        _service(operation_repo, held, prices)
+        .portfolio_vectors(
+            7, _query('["assets"]', start="2025-01-04", end="2025-01-06")
+        )
+        .response
     )
 
     assert result.model_dump(mode="json")["assets"] == {"AAA": [220.0, 220.0, 240.0]}
@@ -480,8 +503,12 @@ def test_a_single_past_weekday_is_valued_at_its_own_close_not_the_current_price(
         current={"AAA": D("25")},
     )
 
-    result = _service(operation_repo, held, prices).portfolio_vectors(
-        7, _query('["assets"]', start="2025-01-03", end="2025-01-03")
+    result = (
+        _service(operation_repo, held, prices)
+        .portfolio_vectors(
+            7, _query('["assets"]', start="2025-01-03", end="2025-01-03")
+        )
+        .response
     )
 
     assert result.model_dump(mode="json")["assets"] == {"AAA": [220.0]}
@@ -507,8 +534,12 @@ def test_a_single_weekend_day_is_valued_at_the_last_close_and_rate(
         fx_rates={"USDPLN": {date(2025, 1, 3): D("4.2")}},
     )
 
-    result = _service(operation_repo, held, prices).portfolio_vectors(
-        7, _query('["assets"]', start="2025-01-04", end="2025-01-04")
+    result = (
+        _service(operation_repo, held, prices)
+        .portfolio_vectors(
+            7, _query('["assets"]', start="2025-01-04", end="2025-01-04")
+        )
+        .response
     )
 
     # 10 x 22 USD x 4.2: Friday's close and rate, not a 502 for want of Saturday ones.
@@ -526,8 +557,12 @@ def test_a_close_too_old_to_carry_is_not_stretched_over_the_range(
     # trade price (the ticker has no usable market price in the range).
     prices = FakePrices(history={"AAA": {date(2024, 12, 20): D("99")}})
 
-    result = _service(operation_repo, held, prices).portfolio_vectors(
-        7, _query('["assets"]', start="2025-01-10", end="2025-01-13")
+    result = (
+        _service(operation_repo, held, prices)
+        .portfolio_vectors(
+            7, _query('["assets"]', start="2025-01-10", end="2025-01-13")
+        )
+        .response
     )
 
     assert result.model_dump(mode="json")["assets"] == {"AAA": [200.0] * 4}
@@ -554,8 +589,12 @@ def test_sold_out_ticker_without_any_price_does_not_fail_the_request(
     prices.history = {"AAA": {date(2025, 1, 2): D("20")}}
     prices.current = {}
 
-    body = _service(operation_repo, operations, prices).portfolio_vectors(
-        1, _query('["assets"]', start="2025-01-01", end="2025-01-03")
+    body = (
+        _service(operation_repo, operations, prices)
+        .portfolio_vectors(
+            1, _query('["assets"]', start="2025-01-01", end="2025-01-03")
+        )
+        .response
     )
 
     assert body.root["assets"] == {
@@ -573,8 +612,12 @@ def test_held_ticker_without_market_price_is_valued_at_its_trade_prices(
         _op("sell", _at(4), ticker="ZZZ", quantity="1", price="12"),
     ]
 
-    body = _service(operation_repo, operations, prices).portfolio_vectors(
-        1, _query('["assets"]', start="2025-01-01", end="2025-01-05")
+    body = (
+        _service(operation_repo, operations, prices)
+        .portfolio_vectors(
+            1, _query('["assets"]', start="2025-01-01", end="2025-01-05")
+        )
+        .response
     )
 
     # Held from 01-02 at 10, from 01-04 one unit left, last trade price 12.
@@ -606,8 +649,13 @@ def test_the_cost_and_cash_vectors_carry_the_operations_fx_rate(
         _op("dividend", _at(3), ticker="AAA", amount="5", fee="1", fx_rate="4"),
     ]
 
-    body = _service(operation_repo, operations, prices).portfolio_vectors(
-        1, _query('["transaction_cost_vector", "free_cash_vector"]', end="2025-01-03")
+    body = (
+        _service(operation_repo, operations, prices)
+        .portfolio_vectors(
+            1,
+            _query('["transaction_cost_vector", "free_cash_vector"]', end="2025-01-03"),
+        )
+        .response
     )
 
     assert body.root["transaction_cost_vector"] == [0.0, 800.0, 804.0]
@@ -634,7 +682,11 @@ def test_timezone_aware_operation_lands_on_its_utc_day(
     )
     query = _query('["profit_vector"]', start="2025-05-25", end="2025-05-26")
 
-    body = _service(operation_repo, operations, prices).portfolio_vectors(1, query)
+    body = (
+        _service(operation_repo, operations, prices)
+        .portfolio_vectors(1, query)
+        .response
+    )
 
     assert body.root["profit_vector"] == [0.0, 1.0]
 
@@ -644,8 +696,12 @@ def test_operations_before_start_land_on_the_first_day(
 ) -> None:
     operations = [_op("deposit", datetime(2020, 1, 1, tzinfo=UTC), amount="5")]
 
-    body = _service(operation_repo, operations, prices).portfolio_vectors(
-        1, _query('["net_deposits_vector"]', start="2025-01-01", end="2025-01-03")
+    body = (
+        _service(operation_repo, operations, prices)
+        .portfolio_vectors(
+            1, _query('["net_deposits_vector"]', start="2025-01-01", end="2025-01-03")
+        )
+        .response
     )
 
     assert body.root["net_deposits_vector"] == [5.0, 5.0, 5.0]
@@ -659,8 +715,12 @@ def test_money_is_summed_as_decimal_before_becoming_a_float(
         _op("deposit", _at(1), amount="0.2"),
     ]
 
-    body = _service(operation_repo, operations, prices).portfolio_vectors(
-        1, _query('["net_deposits_vector"]', start="2025-01-01", end="2025-01-01")
+    body = (
+        _service(operation_repo, operations, prices)
+        .portfolio_vectors(
+            1, _query('["net_deposits_vector"]', start="2025-01-01", end="2025-01-01")
+        )
+        .response
     )
 
     assert body.root["net_deposits_vector"] == [0.3]  # float sum: 0.30000000000000004
@@ -671,7 +731,7 @@ def test_no_operations_is_an_empty_object_whatever_the_parameters(
 ) -> None:
     query = _query("not json", start=None, end="bad", interval="1wk")
 
-    body = _service(operation_repo, [], prices).portfolio_vectors(1, query)
+    body = _service(operation_repo, [], prices).portfolio_vectors(1, query).response
 
     assert body.root == {}
 
@@ -733,7 +793,11 @@ def test_a_buy_in_a_foreign_currency_moves_the_profit_by_its_fee_only(
     ]
     query = _query('["assets", "profit_vector"]', start="2025-01-01", end="2025-01-05")
 
-    body = _service(operation_repo, operations, prices).portfolio_vectors(1, query)
+    body = (
+        _service(operation_repo, operations, prices)
+        .portfolio_vectors(1, query)
+        .response
+    )
 
     assert body.root["assets"] == {"AAA": [0.0, 800.0, 800.0, 800.0, 800.0]}
     assert body.root["profit_vector"] == [0.0, -8.0, -8.0, -8.0, -8.0]
@@ -761,7 +825,11 @@ def test_the_last_day_takes_the_current_rate_when_history_has_none(
     ]
     query = _query('["assets"]', start="2025-01-01", end="2025-01-07")
 
-    body = _service(operation_repo, operations, prices).portfolio_vectors(1, query)
+    body = (
+        _service(operation_repo, operations, prices)
+        .portfolio_vectors(1, query)
+        .response
+    )
 
     assert body.root["assets"] == {
         "AAA": [0.0, 800.0, 800.0, 800.0, 800.0, 800.0, 1000.0]
@@ -822,12 +890,16 @@ def test_interest_and_fee_move_cash_and_profit_but_not_the_net_deposits(
         _op("fee", _at(3), amount="2"),
     ]
 
-    body = _service(operation_repo, operations, prices).portfolio_vectors(
-        1,
-        _query(
-            '["net_deposits_vector", "free_cash_vector", "profit_vector"]',
-            end="2025-01-03",
-        ),
+    body = (
+        _service(operation_repo, operations, prices)
+        .portfolio_vectors(
+            1,
+            _query(
+                '["net_deposits_vector", "free_cash_vector", "profit_vector"]',
+                end="2025-01-03",
+            ),
+        )
+        .response
     )
 
     assert body.root["net_deposits_vector"] == [1000.0, 1000.0, 1000.0]
@@ -852,8 +924,10 @@ def test_a_split_multiplies_the_quantity_from_its_day_on(
         _op("split", _at(4), ticker="AAA", ratio="10"),
     ]
 
-    body = _service(operation_repo, operations, prices).portfolio_vectors(
-        1, _query('["assets"]', end="2025-01-05")
+    body = (
+        _service(operation_repo, operations, prices)
+        .portfolio_vectors(1, _query('["assets"]', end="2025-01-05"))
+        .response
     )
 
     assert body.root["assets"] == {"AAA": [0.0, 200.0, 210.0, 220.0, 220.0]}
@@ -873,8 +947,10 @@ def test_stored_closes_and_a_fresh_current_price_need_no_provider_call(
         stored={"AAA": {date(2025, 1, day): D("10") for day in range(1, 7)}},
     )
 
-    body = MetricsService(operation_repo, store, store, store).portfolio_vectors(
-        1, _query('["assets"]')
+    body = (
+        MetricsService(operation_repo, store, store, store)
+        .portfolio_vectors(1, _query('["assets"]'))
+        .response
     )
 
     assert prices.calls == []
@@ -893,10 +969,10 @@ def test_missing_history_is_backfilled_once_then_read_from_the_store(
     store = FakeStore(prices, operations)
     service = MetricsService(operation_repo, store, store, store)
 
-    first = service.portfolio_vectors(1, _query('["assets"]'))
+    first = service.portfolio_vectors(1, _query('["assets"]')).response
     assert ("history", "AAA") in prices.calls
     prices.calls.clear()
-    second = service.portfolio_vectors(1, _query('["assets"]'))
+    second = service.portfolio_vectors(1, _query('["assets"]')).response
 
     assert prices.calls == []
     assert first.root["assets"] == second.root["assets"] == {"AAA": [10.0] * 6 + [25.0]}
@@ -919,8 +995,10 @@ def test_a_stored_rate_history_that_starts_late_is_not_stretched_over_the_range(
         stored_fx={"USDPLN": {date(2025, 1, 7): D("5")}},
     )
 
-    body = MetricsService(operation_repo, store, store, store).portfolio_vectors(
-        1, _query('["assets"]')
+    body = (
+        MetricsService(operation_repo, store, store, store)
+        .portfolio_vectors(1, _query('["assets"]'))
+        .response
     )
 
     # Six days at 10 x 4 from the provider; today at the current 25 x 4.
@@ -942,10 +1020,10 @@ def test_a_backfilled_rate_history_is_read_from_the_store_next_time(
     store = FakeStore(prices, operations)
     service = MetricsService(operation_repo, store, store, store)
 
-    first = service.portfolio_vectors(1, _query('["assets"]'))
+    first = service.portfolio_vectors(1, _query('["assets"]')).response
     assert ("fx_history", "USDPLN") in prices.calls
     prices.calls.clear()
-    second = service.portfolio_vectors(1, _query('["assets"]'))
+    second = service.portfolio_vectors(1, _query('["assets"]')).response
 
     assert ("fx_history", "USDPLN") not in prices.calls
     assert first.root["assets"] == second.root["assets"]
@@ -1088,10 +1166,192 @@ def test_todays_synthetic_close_alone_does_not_stand_for_the_history(
         synthetic={"AAA": {date(2025, 1, 7)}},
     )
 
-    body = MetricsService(operation_repo, store, store, store).portfolio_vectors(
-        1, _query('["assets"]')
+    body = (
+        MetricsService(operation_repo, store, store, store)
+        .portfolio_vectors(1, _query('["assets"]'))
+        .response
     )
 
     assert ("history", "AAA") in prices.calls
     # Held from the 5th: 10 on the 5th and 6th (the provider's), 25 today.
     assert body.root["assets"] == {"AAA": [0.0] * 4 + [10.0, 10.0, 25.0]}
+
+
+# --- vectors from the stored daily rows (ADR-0025) ---
+
+
+class _StoredCase:
+    """A named portfolio whose stored rows are (or are not) current."""
+
+    def __init__(self, operation_repo: MagicMock) -> None:
+        from app.modules.portfolios.services.stored_series import StoredSeriesReader
+        from app.modules.portfolios.services.stored_vectors import (
+            DayPoint,
+            StoredVectors,
+        )
+
+        self.portfolio = SimpleNamespace(
+            id=3, base_currency=SimpleNamespace(code="PLN")
+        )
+        self.portfolio_repo = MagicMock()
+        self.portfolio_repo.get_by_owner_and_name.return_value = self.portfolio
+        self.portfolio_repo.has_operations.return_value = True
+        self.reader = MagicMock(spec=StoredSeriesReader)
+        points = {
+            date(2025, 1, 1) + timedelta(days=n): DayPoint(100.0 + n, 1000.0, 10.0, 0.0)
+            for n in range(7)
+        }
+        self.stored = StoredVectors(datetime(2025, 1, 1), 7, "PLN", points)
+        self.reader.read.return_value = {3: self.stored}
+        self.operation_repo = operation_repo
+
+    def service(self, store: FakeStore) -> MetricsService:
+        return MetricsService(
+            self.operation_repo,
+            store,
+            store,
+            store,
+            portfolio_repo=self.portfolio_repo,
+            reader=self.reader,
+        )
+
+
+@pytest.fixture
+def stored_case(
+    operation_repo: MagicMock, operations: list, prices: FakePrices
+) -> tuple[_StoredCase, FakeStore]:
+    operation_repo.list_by_owner.return_value = operations
+    return _StoredCase(operation_repo), FakeStore(prices, operations)
+
+
+def test_a_named_portfolio_with_fresh_rows_is_answered_from_them(
+    stored_case: tuple[_StoredCase, FakeStore],
+    monkeypatch: pytest.MonkeyPatch,
+    prices: FakePrices,
+) -> None:
+    case, store = stored_case
+
+    def boom(*args: object, **kwargs: object) -> None:
+        raise AssertionError("no calculator for stored keys")
+
+    monkeypatch.setattr(VectorCalculator, "__init__", boom)
+    query = _query('["pocket_value_vector","net_deposits_vector","profit_vector"]')
+
+    outcome = case.service(store).portfolio_vectors(7, query)
+
+    body = outcome.response.model_dump(mode="json")
+    assert outcome.needs_rebuild is False
+    assert list(body) == [
+        "date",
+        "pocket_value_vector",
+        "net_deposits_vector",
+        "profit_vector",
+    ]
+    assert body["net_deposits_vector"] == [1000.0] * 7
+    assert body["pocket_value_vector"][0] == 100.0 + 1000.0 - 10.0
+    assert body["date"][0].startswith("2025-01-01")
+    assert prices.calls == []  # the provider was never asked
+    case.operation_repo.list_by_owner.assert_not_called()
+
+
+def test_keys_the_rows_cannot_answer_come_from_the_calculator(
+    stored_case: tuple[_StoredCase, FakeStore],
+) -> None:
+    case, store = stored_case
+    query = _query('["net_deposits_vector","assets"]')
+
+    outcome = case.service(store).portfolio_vectors(7, query)
+
+    body = outcome.response.model_dump(mode="json")
+    assert body["net_deposits_vector"] == [1000.0] * 7  # the stored one
+    assert body["assets"]["AAA"][1] == 210.0  # the calculator's
+    case.operation_repo.list_by_owner.assert_called_once_with(7, portfolio_name="Main")
+
+
+def test_stale_rows_fall_back_to_the_calculator_and_ask_for_a_rebuild(
+    stored_case: tuple[_StoredCase, FakeStore],
+) -> None:
+    from app.modules.portfolios.services.stored_vectors import StoredSeriesUnavailable
+
+    case, store = stored_case
+    case.reader.read.side_effect = StoredSeriesUnavailable("stale_rows")
+
+    outcome = case.service(store).portfolio_vectors(
+        7, _query('["net_deposits_vector"]')
+    )
+
+    assert outcome.needs_rebuild is True
+    assert outcome.response.model_dump(mode="json")["net_deposits_vector"] == (
+        NET_DEPOSITS
+    )
+
+
+def test_an_unrepairable_reason_does_not_ask_for_a_rebuild(
+    stored_case: tuple[_StoredCase, FakeStore],
+) -> None:
+    from app.modules.portfolios.services.stored_vectors import StoredSeriesUnavailable
+
+    case, store = stored_case
+    case.reader.read.side_effect = StoredSeriesUnavailable("series_gap")
+
+    outcome = case.service(store).portfolio_vectors(
+        7, _query('["net_deposits_vector"]')
+    )
+
+    assert outcome.needs_rebuild is False
+    assert outcome.response.model_dump(mode="json")["net_deposits_vector"] == (
+        NET_DEPOSITS
+    )
+
+
+def test_metrics_unknown_portfolio_name_raises_not_found(
+    stored_case: tuple[_StoredCase, FakeStore],
+) -> None:
+    case, store = stored_case
+    case.portfolio_repo.get_by_owner_and_name.side_effect = PortfolioNotFoundError
+    service = case.service(store)
+
+    with pytest.raises(PortfolioNotFoundError):
+        service.portfolio_vectors(7, _query())
+
+    # Also when the stored rows could not serve it anyway.
+    case.reader.read.side_effect = RuntimeError("never reached")
+    with pytest.raises(PortfolioNotFoundError):
+        service.portfolio_vectors(7, _query('["assets"]'))
+    case.reader.read.assert_not_called()
+
+
+def test_an_existing_portfolio_without_operations_is_an_empty_response(
+    stored_case: tuple[_StoredCase, FakeStore],
+) -> None:
+    case, store = stored_case
+    case.portfolio_repo.has_operations.return_value = False
+
+    outcome = case.service(store).portfolio_vectors(7, _query())
+
+    assert outcome.response.model_dump(mode="json") == {}
+    assert outcome.needs_rebuild is False
+    case.reader.read.assert_not_called()
+
+
+def test_metrics_without_name_uses_calculator(
+    stored_case: tuple[_StoredCase, FakeStore],
+) -> None:
+    case, store = stored_case
+    query = PortfolioVectorsQuery.model_validate(
+        {
+            "startDate": "2025-01-01",
+            "endDate": "2025-01-07",
+            "vectors": '["net_deposits_vector"]',
+        }
+    )
+
+    outcome = case.service(store).portfolio_vectors(7, query)
+
+    assert outcome.response.model_dump(mode="json")["net_deposits_vector"] == (
+        NET_DEPOSITS
+    )
+    case.portfolio_repo.get_by_owner_and_name.assert_not_called()
+    case.reader.read.assert_not_called()
+    case.operation_repo.list_by_owner.return_value = []
+    assert case.service(store).portfolio_vectors(7, query).response.root == {}

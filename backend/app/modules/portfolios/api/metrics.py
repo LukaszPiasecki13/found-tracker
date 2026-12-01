@@ -1,8 +1,9 @@
 """Portfolio metrics API endpoints: vectors for charts."""
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, BackgroundTasks, Depends
 
 from app.modules.core_data.models.user import User
+from app.modules.portfolios import entrypoints
 from app.modules.portfolios.dependencies import (
     get_account_metrics_service,
     get_currency_split_service,
@@ -36,13 +37,20 @@ router = APIRouter(
     dependencies=[Depends(start_daily_refresh)],
 )
 def portfolio_vectors(
+    background_tasks: BackgroundTasks,
     query: PortfolioVectorsQuery = Depends(),
     user: User = Depends(get_current_user),
     service: MetricsService = Depends(get_metrics_service),
 ):
     """The first request of a day also starts the day's market-data refresh in the
-    background (ADR-0017); the vectors themselves read the stored history."""
-    return service.portfolio_vectors(user.id, query)
+    background (ADR-0017). The vectors are read from the stored daily rows when they
+    are current (ADR-0025); when stale rows made the calculator answer instead, the
+    rebuild that repairs them is scheduled, like for `GET /portfolios`. A name that
+    is not the caller's portfolio is a 404."""
+    outcome = service.portfolio_vectors(user.id, query)
+    if outcome.needs_rebuild:
+        background_tasks.add_task(entrypoints.refresh_snapshots, user.id)
+    return outcome.response
 
 
 @router.get(
@@ -51,13 +59,18 @@ def portfolio_vectors(
     dependencies=[Depends(start_daily_refresh)],
 )
 def account_vectors(
+    background_tasks: BackgroundTasks,
     query: AccountVectorsQuery = Depends(),
     user: User = Depends(get_current_user),
     service: AccountMetricsService = Depends(get_account_metrics_service),
 ):
     """All the user's portfolios summed in the user's base currency (DEC-01). Starts
-    the day's refresh like `portfolio-vectors` (ADR-0017)."""
-    return service.account_vectors(user.id, query, user.base_currency_id)
+    the day's refresh and schedules the rebuild of stale rows like
+    `portfolio-vectors` (ADR-0017, ADR-0025)."""
+    outcome = service.account_vectors(user.id, query, user.base_currency_id)
+    if outcome.needs_rebuild:
+        background_tasks.add_task(entrypoints.refresh_snapshots, user.id)
+    return outcome.response
 
 
 @router.get("/currency-split", response_model=CurrencySplitResponse)
