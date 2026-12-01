@@ -8,14 +8,14 @@ rates. When the rows cannot serve the request, `StoredSeriesUnavailable` says wh
 and the caller falls back to `VectorCalculator`, which gives the same numbers the
 slow way."""
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from app.core.utils import utc_today
 from app.modules.assets.exceptions import RateMissingError
 from app.modules.assets.services.fx_rates import FxRateService
-from app.modules.assets.services.prices import PriceService
+from app.modules.assets.services.prices import PriceQuote, PriceService
 from app.modules.portfolios.domain import DailySeriesBuilder, SeriesRow
 from app.modules.portfolios.models import Operation, Portfolio, PortfolioDaily
 from app.modules.portfolios.repositories.daily import DailyRepository
@@ -110,6 +110,8 @@ class StoredSeriesReader:
             raise StoredSeriesUnavailable(
                 "stale_rows" if "stale_rows" in reasons else reasons[0]
             )
+        quotes = self._quotes(history) if end.date() >= today else {}
+        rates: dict[tuple[str, str], Decimal] = {}
         result: dict[int, StoredVectors] = {}
         for portfolio in portfolios:
             operations = history.get(portfolio.id, [])
@@ -117,7 +119,9 @@ class StoredSeriesReader:
                 continue
             points = self._points(rows[portfolio.id])
             if end.date() >= today:
-                points[today] = self._today_point(portfolio, operations, today)
+                points[today] = self._today_point(
+                    portfolio, operations, today, quotes, rates
+                )
             result[portfolio.id] = StoredVectors(
                 start, length, portfolio.base_currency.code, points
             )
@@ -158,33 +162,45 @@ class StoredSeriesReader:
             points[row.day] = point
         return points
 
+    def _quotes(self, history: Mapping[int, list[Operation]]) -> dict[int, PriceQuote]:
+        """The latest stored quote of every asset of every portfolio, in one query."""
+        assets = {
+            asset.id: asset
+            for operations in history.values()
+            for asset in assets_of(operations)
+        }
+        return self._prices.latest_quotes(list(assets.values())) if assets else {}
+
     def _today_point(
-        self, portfolio: Portfolio, operations: list[Operation], today: date
+        self,
+        portfolio: Portfolio,
+        operations: list[Operation],
+        today: date,
+        quotes: Mapping[int, PriceQuote],
+        rates: dict[tuple[str, str], Decimal],
     ) -> DayPoint:
         """Today as one more day built from the latest stored quotes and rates, no
         matter how old (the provider is not asked). Raises StoredSeriesUnavailable
         for a held asset without a quote, or a foreign one without a rate."""
         assets = assets_of(operations)
         foreign = foreign_assets(portfolio, assets)
-        quotes = self._prices.latest_quotes(assets) if assets else {}
         closes = {asset_id: {today: quote.close} for asset_id, quote in quotes.items()}
-        rates: dict[int, dict[date, Decimal]] = {}
+        asset_rates: dict[int, dict[date, Decimal]] = {}
         base = portfolio.base_currency.code
-        by_code: dict[str, Decimal] = {}
         for asset in assets:
             if asset.id not in foreign:
                 continue
-            code = asset.currency.code
-            if code not in by_code:
+            pair = (asset.currency.code, base)
+            if pair not in rates:
                 try:
-                    by_code[code] = self._fx_rates.get_rate(code, base, today).rate
+                    rates[pair] = self._fx_rates.get_rate(*pair, today).rate
                 except RateMissingError as err:
                     raise StoredSeriesUnavailable("missing_rate") from err
-            rates[asset.id] = {today: by_code[code]}
+            asset_rates[asset.id] = {today: rates[pair]}
         [row] = DailySeriesBuilder().build(
             dated_operations(operations),
             closes,
-            rates,
+            asset_rates,
             start=today,
             end=today,
             foreign=foreign,

@@ -151,7 +151,7 @@ class AccountMetricsService:
     ) -> tuple[dict[str, Vector | dict[str, Vector]], list[datetime]]:
         """The sums from the stored series; raises StoredSeriesUnavailable."""
         assert self._reader is not None and self._portfolio_repo is not None
-        portfolios = self._portfolio_repo.list_by_owner(owner_id)
+        portfolios = self._portfolio_repo.list_for_series(owner_id)
         vectors = self._reader.read(portfolios, start, end)
         by_class = self._class_values(owner_id, start, end) if classes else {}
         totals: dict[str, Vector | dict[str, Vector]] = {}

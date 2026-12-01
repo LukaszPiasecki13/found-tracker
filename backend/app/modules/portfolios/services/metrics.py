@@ -17,6 +17,7 @@ from app.modules.assets.services.assets import AssetService
 from app.modules.assets.services.fx_rates import FxRateService
 from app.modules.assets.services.market_data import MarketDataService
 from app.modules.assets.services.prices import PriceService
+from app.modules.portfolios.exceptions import PortfolioNotFoundError
 from app.modules.portfolios.models import Operation, Portfolio
 from app.modules.portfolios.repositories.operations import OperationRepository
 from app.modules.portfolios.repositories.portfolios import PortfolioRepository
@@ -133,9 +134,10 @@ class MetricsService:
         repository (the calculator alone answers then)."""
         if not query.portfolio_name or self._portfolio_repo is None:
             return None
-        return self._portfolio_repo.get_by_owner_and_name(
-            owner_id, query.portfolio_name
-        )
+        found = self._portfolio_repo.list_for_series(owner_id, query.portfolio_name)
+        if not found:
+            raise PortfolioNotFoundError
+        return found[0]
 
     def _calculator(
         self,

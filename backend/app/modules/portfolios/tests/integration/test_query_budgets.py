@@ -27,7 +27,12 @@ from app.modules.portfolios.tests.integration.conftest import QueryCounter
 
 D = Decimal
 FIRST = date(2025, 1, 2)
-ACCOUNT_VECTORS_BUDGET = 10
+# Over fresh stored rows (ADR-0025): the user, the day's job claim, the operations
+# check, the account currency, the portfolios, the correction log and its cursor, the
+# operations with their assets, the latest rows, the stored days and the latest
+# quotes - a fixed set, nothing per portfolio or per asset.
+ACCOUNT_VECTORS_BUDGET = 13
+PORTFOLIO_VECTORS_BUDGET = 12
 # `GET /portfolios/` over settled rows: a fixed set of statements (the portfolios and
 # their positions, the currencies, the realized profit, all operations, the quotes,
 # the latest rows). Stale rows add one statement per portfolio on top of a fixed part.
@@ -110,12 +115,14 @@ class Account:
         headers: dict[str, str],
         owner_id: int,
         portfolio_ids: list[int],
+        names: list[str] | None = None,
     ) -> None:
         self.client = client
         self.session = session
         self.headers = headers
         self.owner_id = owner_id
         self.portfolio_ids = portfolio_ids
+        self.names = names or []
 
     def account_vectors(self) -> Any:
         response = self.client.get(
@@ -125,6 +132,21 @@ class Account:
                 "startDate": "2025-01-02",
                 "endDate": utc_today().isoformat(),
                 "vectors": '["portfolio_value_vector","twr_index_vector"]',
+            },
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    def portfolio_vectors(self, vectors: str | None = None) -> Any:
+        response = self.client.get(
+            "/portfolios/portfolio-vectors",
+            headers=self.headers,
+            params={
+                "portfolioName": self.names[0],
+                "startDate": "2025-01-02",
+                "endDate": utc_today().isoformat(),
+                "vectors": vectors
+                or '["pocket_value_vector","profit_vector","twr_index_vector"]',
             },
         )
         assert response.status_code == 200, response.text
@@ -178,13 +200,16 @@ def make_account(
         asset = _asset(integration_session, integration_data, pln, f"{tag}s")
         provider.history[asset.ticker] = _history()
         ids: list[int] = []
+        names: list[str] = []
         for index in range(portfolios):
+            name = integration_data.value(f"{tag}p{index}")
+            names.append(name)
             created = _post(
                 integration_client,
                 auth_headers,
                 "/portfolios/",
                 {
-                    "name": integration_data.value(f"{tag}p{index}"),
+                    "name": name,
                     "base_currency_id": pln.id,
                 },
             )
@@ -216,7 +241,7 @@ def make_account(
         integration_session.flush()
         integration_session.expunge_all()
         return Account(
-            integration_client, integration_session, auth_headers, user.id, ids
+            integration_client, integration_session, auth_headers, user.id, ids, names
         )
 
     return build
@@ -307,6 +332,24 @@ def test_account_vectors_query_count_is_independent_of_portfolio_count(
     # portfolios, the account currency, the traded assets, their closes and
     # their latest quotes: a fixed set, nothing per portfolio.
     assert counts[1] <= ACCOUNT_VECTORS_BUDGET
+
+
+def test_portfolio_vectors_stored_query_budget(
+    make_account, query_counter: QueryCounter
+) -> None:
+    counts = []
+    for portfolios in (1, 3):
+        account = make_account(portfolios)
+        account.settle()
+        account.portfolio_vectors()  # the first request of the day starts its refresh
+        account.session.expunge_all()
+        body, count = _measure(query_counter, account.portfolio_vectors)
+        counts.append(count)
+        assert body["pocket_value_vector"][-1] == pytest.approx(1100.0)
+
+    # Nothing per portfolio: the rows are read for all of them at once.
+    assert counts[0] == counts[1]
+    assert counts[1] <= PORTFOLIO_VECTORS_BUDGET
 
 
 def test_portfolio_list_query_count_is_constant(

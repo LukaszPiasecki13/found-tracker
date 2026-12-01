@@ -1194,7 +1194,7 @@ class _StoredCase:
             id=3, base_currency=SimpleNamespace(code="PLN")
         )
         self.portfolio_repo = MagicMock()
-        self.portfolio_repo.get_by_owner_and_name.return_value = self.portfolio
+        self.portfolio_repo.list_for_series.return_value = [self.portfolio]
         self.portfolio_repo.has_operations.return_value = True
         self.reader = MagicMock(spec=StoredSeriesReader)
         points = {
@@ -1308,7 +1308,7 @@ def test_metrics_unknown_portfolio_name_raises_not_found(
     stored_case: tuple[_StoredCase, FakeStore],
 ) -> None:
     case, store = stored_case
-    case.portfolio_repo.get_by_owner_and_name.side_effect = PortfolioNotFoundError
+    case.portfolio_repo.list_for_series.return_value = []
     service = case.service(store)
 
     with pytest.raises(PortfolioNotFoundError):
@@ -1351,7 +1351,7 @@ def test_metrics_without_name_uses_calculator(
     assert outcome.response.model_dump(mode="json")["net_deposits_vector"] == (
         NET_DEPOSITS
     )
-    case.portfolio_repo.get_by_owner_and_name.assert_not_called()
+    case.portfolio_repo.list_for_series.assert_not_called()
     case.reader.read.assert_not_called()
     case.operation_repo.list_by_owner.return_value = []
     assert case.service(store).portfolio_vectors(7, query).response.root == {}
