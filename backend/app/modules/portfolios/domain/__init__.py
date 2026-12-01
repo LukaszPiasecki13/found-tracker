@@ -3,8 +3,8 @@
 Pure code: no ORM, no `Session`, no clock, no I/O - only the standard library
 (`decimal` money, frozen dataclasses, `StrEnum`). Files are layered (DOM-9):
 dictionary (`enums`, `errors`) -> ORM-boundary views (`protocols`) ->
-components (`ledger`, `valuation`, `snapshots`); imports go only downward, never in a
-cycle.
+components (`ledger`, `valuation`, `snapshots`, `series`); imports go only downward,
+never in a cycle.
 
 Services talk to the domain only through the **components** exported here -
 `PortfolioLedger` (validate and apply operations, rebuild from history) and
@@ -34,6 +34,7 @@ from app.modules.portfolios.domain.errors import (
     InsufficientCashError,
     InsufficientQuantityError,
     InvalidOperationError,
+    MissingSeriesInputError,
     PortfolioDomainError,
     PositionNotFoundError,
 )
@@ -44,6 +45,12 @@ from app.modules.portfolios.domain.ledger import (
     OperationInput,
     PortfolioLedger,
     PositionState,
+)
+from app.modules.portfolios.domain.series import (
+    SERIES_VERSION,
+    DailySeriesBuilder,
+    Rates,
+    SeriesRow,
 )
 from app.modules.portfolios.domain.snapshots import (
     TWR_METHOD,
@@ -67,12 +74,14 @@ __all__ = [
     "ASSET_OPERATIONS",
     "CASH_OPERATIONS",
     "INCOME_COST_OPERATIONS",
+    "SERIES_VERSION",
     "TRADE_OPERATIONS",
     "TWR_METHOD",
     "AssetNotAllowedError",
     "AssetRequiredError",
     "Closes",
     "DailyRow",
+    "DailySeriesBuilder",
     "DailySnapshotBuilder",
     "DatedOperation",
     "FxMap",
@@ -85,6 +94,7 @@ __all__ = [
     "Lot",
     "LotConsumption",
     "MissingPriceError",
+    "MissingSeriesInputError",
     "OperationInput",
     "OperationType",
     "PortfolioDomainError",
@@ -94,6 +104,8 @@ __all__ = [
     "PositionNotFoundError",
     "PositionState",
     "PositionValuation",
+    "Rates",
+    "SeriesRow",
     "external_flow",
     "return_pct",
     "twr_method",

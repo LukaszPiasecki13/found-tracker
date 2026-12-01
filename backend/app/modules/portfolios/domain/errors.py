@@ -6,6 +6,7 @@ invariant violation, no dependency on `app.core`) and carries a stable machine
 `BadRequestError(str(err), code=err.code)` - the domain knows nothing of HTTP.
 """
 
+from datetime import date
 from decimal import Decimal
 from typing import ClassVar
 
@@ -73,3 +74,17 @@ class PositionNotFoundError(PortfolioDomainError):
             f"'{operation_type}' needs an open position in asset {asset_id}"
         )
         self.asset_id = asset_id
+
+
+class MissingSeriesInputError(PortfolioDomainError):
+    """A held asset has no close (or, when quoted in another currency, no daily
+    rate) on a day of the chart series: the holdings value of that day is unknown.
+    Distinct from the services' `RateMissingError`, which is an HTTP error."""
+
+    code: ClassVar[str] = "SERIES_INPUT_MISSING"
+
+    def __init__(self, asset_id: int, day: date, what: str) -> None:
+        super().__init__(f"Asset {asset_id} has no {what} on {day}")
+        self.asset_id = asset_id
+        self.day = day
+        self.what = what
