@@ -1,3 +1,4 @@
+import type React from 'react';
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -14,8 +15,8 @@ import {
 } from './PortfolioChartCards';
 
 vi.mock('./LineChartCard', () => ({
-  default: (props: { title: string; subtitle?: string; currency?: string }) => (
-    <div data-testid="line" data-currency={props.currency ?? ''}>
+  default: (props: { title: string; subtitle?: string; currency?: string; height?: number }) => (
+    <div data-testid="line" data-currency={props.currency ?? ''} data-height={props.height ?? ''}>
       {props.title}|{props.subtitle}
     </div>
   ),
@@ -77,6 +78,25 @@ describe('PortfolioChartCards', () => {
       'Wolna gotówka|Dostępne środki pieniężne',
     ]);
     expect(lines.every((el) => el.getAttribute('data-currency') === 'USD')).toBe(true);
+  });
+
+  it('draws the value card full width and tall, or half width at the height of its neighbours', () => {
+    // The grid size shows only as the generated style class: the same size, the same class.
+    const gridClass = (ui: React.ReactElement) => {
+      const { container, unmount } = render(ui);
+      const className = container.firstElementChild?.className;
+      const height = screen.getByTestId('line').getAttribute('data-height');
+      unmount();
+      return { className, height };
+    };
+    const full = gridClass(<ValueVsDepositsCard scope="pocket" {...common} />);
+    const compact = gridClass(<ValueVsDepositsCard scope="pocket" compact {...common} />);
+    const half = gridClass(<ProfitCard scope="pocket" {...common} />);
+
+    expect(full.height).toBe('350');
+    expect(compact.height).toBe('300');
+    expect(compact.className).toBe(half.className);
+    expect(full.className).not.toBe(half.className);
   });
 
   it('still renders a card without data', () => {

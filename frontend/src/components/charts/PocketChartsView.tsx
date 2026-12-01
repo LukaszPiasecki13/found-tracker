@@ -9,7 +9,7 @@ import { getErrorMessage } from '../../lib/errors';
 import { BENCHMARKS } from '../../lib/chartSelection';
 import { indexToPercent, mergeSeriesByDate } from '../../utils/chartData';
 import type { DatedSeries } from '../../utils/chartData';
-import { pieSlices } from '../../utils/portfolioSeries';
+import { allocationByTicker } from '../../utils/portfolioSeries';
 import type { Pocket } from '../../types/api';
 import AreaChartCard from './AreaChartCard';
 import LineChartCard from './LineChartCard';
@@ -90,13 +90,8 @@ const PocketChartsView: React.FC<PocketChartsViewProps> = ({
   // Pie chart: current position values by ticker plus the cash balance
   const allocationData = useMemo(() => {
     if (!positions) return [];
-    const valueByTicker: Record<string, number> = {};
-    positions.forEach((p) => {
-      const ticker = p.asset.ticker;
-      valueByTicker[ticker] = (valueByTicker[ticker] ?? 0) + (p.market_value ?? 0);
-    });
     const lastFreeCash = vectors?.free_cash_vector?.at(-1) ?? 0;
-    return pieSlices(valueByTicker, lastFreeCash);
+    return allocationByTicker(positions, lastFreeCash);
   }, [positions, vectors]);
 
   const currencyPie = useMemo(

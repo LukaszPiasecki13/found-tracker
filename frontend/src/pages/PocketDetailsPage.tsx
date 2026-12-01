@@ -22,6 +22,7 @@ import ImportIcon from '@mui/icons-material/CloudUpload';
 import { usePocketByName } from '../hooks/usePockets';
 import { usePositions } from '../hooks/usePositions';
 import PositionsTable from '../components/PositionsTable';
+import PocketOverviewCharts from '../components/charts/PocketOverviewCharts';
 import RateMissingChip from '../components/RateMissingChip';
 import BuyAssetDialog from '../components/dialogs/BuyAssetDialog';
 import SellAssetDialog from '../components/dialogs/SellAssetDialog';
@@ -236,6 +237,11 @@ const PocketDetailsPage: React.FC = () => {
           isLoading={positionsLoading}
           currencyCode={pocket.base_currency.code}
         />
+      </Box>
+
+      {/* Charts */}
+      <Box mt={4}>
+        <PocketOverviewCharts pocket={pocket} />
       </Box>
 
       {/* Dialogs */}

@@ -22,17 +22,26 @@ interface CardProps extends BaseCardProps {
   scope: ChartScope;
 }
 
+interface ValueCardProps extends CardProps {
+  /** Half width at the default height, to sit in a two-column grid; full width by default. */
+  compact?: boolean;
+}
+
 interface StackCardProps extends Omit<CardProps, 'data' | 'currency'> {
   data: { data: ChartRow[]; keys: string[] };
 }
 
 const HALF = { xs: 12, md: 6 } as const;
 
-export const ValueVsDepositsCard: React.FC<CardProps> = ({ scope, ...rest }) => {
+export const ValueVsDepositsCard: React.FC<ValueCardProps> = ({
+  scope,
+  compact = false,
+  ...rest
+}) => {
   const isAccount = scope === 'account';
   const valueLabel = isAccount ? 'Wartość konta' : 'Wartość portfela';
   return (
-    <Grid size={{ xs: 12 }}>
+    <Grid size={compact ? HALF : { xs: 12 }}>
       <LineChartCard
         title={isAccount ? 'Wartość konta i wpłaty netto' : 'Wartość portfela vs Wpłaty netto'}
         subtitle={
@@ -42,7 +51,7 @@ export const ValueVsDepositsCard: React.FC<CardProps> = ({ scope, ...rest }) => 
         }
         dataKeys={[valueLabel, 'Wpłaty netto']}
         colors={['#1976d2', '#ed6c02']}
-        height={350}
+        height={compact ? 300 : 350}
         {...rest}
       />
     </Grid>

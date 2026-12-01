@@ -817,10 +817,6 @@ test.describe('portfolio-vectors API', () => {
   test('an unknown portfolio name is a 404 PORTFOLIO_NOT_FOUND, not an empty chart', async ({
     api,
   }) => {
-    test.fail(
-      true,
-      'Open (B): an unknown portfolio name returns 200 {} like an empty one (MetricsService has no portfolio lookup).'
-    );
     await createScenario(api, mainLegs());
     const response = await rawVectors(api, {
       portfolioName: 'No such portfolio',

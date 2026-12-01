@@ -2,6 +2,7 @@
  * Pure utility functions for portfolio chart data transformation.
  * No React, no side effects - purely functional data operations.
  */
+import type { Position } from '../types/api';
 
 /**
  * Filter a series of stacks (assets, asset_classes) to keep only those
@@ -43,4 +44,41 @@ export function pieSlices(
   }
 
   return slices;
+}
+
+/** Sum of the positions' values (a missing value counts as 0) per key. */
+function valueByKey(positions: Position[], keyOf: (position: Position) => string) {
+  const totals = new Map<string, number>();
+  for (const position of positions) {
+    const key = keyOf(position);
+    totals.set(key, (totals.get(key) ?? 0) + (position.market_value ?? 0));
+  }
+  return Object.fromEntries(totals);
+}
+
+/**
+ * Pie slices of the current structure by ticker; the cash is a slice of its own.
+ *
+ * @param positions - Positions with their market value in the portfolio currency
+ * @param cash - Cash balance of the portfolio
+ */
+export function allocationByTicker(
+  positions: Position[],
+  cash: number
+): Array<{ name: string; value: number }> {
+  return pieSlices(
+    valueByKey(positions, (position) => position.asset.ticker),
+    cash
+  );
+}
+
+/** Same as `allocationByTicker`, grouped by the name of the asset class. */
+export function allocationByAssetClass(
+  positions: Position[],
+  cash: number
+): Array<{ name: string; value: number }> {
+  return pieSlices(
+    valueByKey(positions, (position) => position.asset.asset_class.name),
+    cash
+  );
 }

@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import PocketChartsView from './PocketChartsView';
+import { httpError } from '../../test/axios';
 import { pocket } from '../../test/factories';
 
 const mocks = vi.hoisted(() => ({
@@ -121,6 +122,17 @@ describe('PocketChartsView', () => {
   it('has no dashed lines without benchmarks', () => {
     renderView();
     expect(lineProps('Zwrot (%)')?.dashedKeys).toEqual([]);
+  });
+
+  it('names an unknown portfolio when the vectors answer 404 PORTFOLIO_NOT_FOUND', () => {
+    mocks.usePocketVectors.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      error: httpError(404, { detail: 'Portfolio not found', code: 'PORTFOLIO_NOT_FOUND' }),
+    });
+    renderView();
+    expect(screen.getByRole('alert')).toHaveTextContent('Nie znaleziono portfela');
+    expect(lineProps('Wartość portfela')?.error).toMatch(/Nie znaleziono portfela/);
   });
 
   it('is loading while the start date is still unknown', () => {
