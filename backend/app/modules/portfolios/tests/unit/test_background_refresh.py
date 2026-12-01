@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from fastapi import BackgroundTasks
+from sqlalchemy.exc import OperationalError
 
 from app.modules.portfolios import dependencies, entrypoints
 
@@ -52,6 +53,13 @@ def test_a_write_queues_the_rebuild_of_the_callers_rows() -> None:
     [task] = tasks.tasks
     assert task.func is entrypoints.refresh_snapshots
     assert task.args == (7,)
+
+
+@pytest.fixture(autouse=True)
+def market_changes(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    service = MagicMock()
+    monkeypatch.setattr(entrypoints, "build_market_change_service", lambda _: service)
+    return service
 
 
 def test_refresh_snapshots_rebuilds_through_the_snapshot_service(
@@ -121,3 +129,30 @@ def test_the_daily_refresh_ends_with_every_portfolios_rows(
     entrypoints.daily_refresh(_scope)
 
     assert calls == ["market data", "rows of None"]
+
+
+def test_refresh_snapshots_runs_rebuild_dirty_first(
+    monkeypatch: pytest.MonkeyPatch, market_changes: MagicMock
+) -> None:
+    order = MagicMock()
+    snapshots = MagicMock()
+    order.attach_mock(market_changes.rebuild_dirty, "rebuild_dirty")
+    order.attach_mock(snapshots.refresh_stale, "refresh_stale")
+    monkeypatch.setattr(entrypoints, "build_snapshot_service", lambda _: snapshots)
+
+    entrypoints.refresh_snapshots(7, _scope)
+
+    assert [call[0] for call in order.mock_calls] == ["rebuild_dirty", "refresh_stale"]
+
+
+def test_refresh_snapshots_continues_when_rebuild_dirty_fails(
+    monkeypatch: pytest.MonkeyPatch, market_changes: MagicMock
+) -> None:
+    snapshots = MagicMock()
+    snapshots.refresh_stale.return_value = 3
+    market_changes.rebuild_dirty.side_effect = OperationalError("x", {}, Exception())
+    monkeypatch.setattr(entrypoints, "build_snapshot_service", lambda _: snapshots)
+
+    assert entrypoints.refresh_snapshots(7, _scope) == 3
+
+    snapshots.refresh_stale.assert_called_once_with(7)

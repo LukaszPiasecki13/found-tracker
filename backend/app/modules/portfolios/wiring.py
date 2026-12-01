@@ -21,6 +21,7 @@ from app.modules.portfolios.domain import (
 from app.modules.portfolios.repositories.daily import DailyRepository
 from app.modules.portfolios.repositories.imports import ImportRepository
 from app.modules.portfolios.repositories.lots import LotRepository
+from app.modules.portfolios.repositories.market_cursor import MarketCursorRepository
 from app.modules.portfolios.repositories.operations import OperationRepository
 from app.modules.portfolios.repositories.portfolios import PortfolioRepository
 from app.modules.portfolios.repositories.positions import PositionRepository
@@ -32,6 +33,7 @@ from app.modules.portfolios.services.daily_series import (
 )
 from app.modules.portfolios.services.fx import FxMapBuilder, FxRateService
 from app.modules.portfolios.services.imports import ImportService
+from app.modules.portfolios.services.market_changes import MarketChangeService
 from app.modules.portfolios.services.metrics import MetricsService
 from app.modules.portfolios.services.operations import OperationService
 from app.modules.portfolios.services.portfolios import PortfolioService
@@ -93,6 +95,18 @@ def build_snapshot_service(session: Session) -> SnapshotService:
         assets_wiring.build_market_data_service(session),
         build_daily_snapshot_builder(),
         build_daily_series_writer(session),
+    )
+
+
+def build_market_change_service(session: Session) -> MarketChangeService:
+    """Turns the manual price and rate corrections `assets` logged into stale marks
+    on the portfolios they reach (ADR-0016 item 4); reads the log only through
+    `assets`' own service (ADR-0006)."""
+    return MarketChangeService(
+        MarketCursorRepository(session),
+        PortfolioRepository(session),
+        OperationRepository(session),
+        assets_wiring.build_price_change_service(session),
     )
 
 
