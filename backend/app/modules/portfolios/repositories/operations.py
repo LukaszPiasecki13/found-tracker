@@ -5,7 +5,7 @@ from collections.abc import Collection, Sequence
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import Select, and_, or_, select
+from sqlalchemy import Select, and_, exists, or_, select
 from sqlalchemy.orm import contains_eager, joinedload, selectinload
 
 from app.infrastructure.sql.repository import SQLRepository
@@ -85,6 +85,15 @@ class OperationRepository(SQLRepository):
         for operation in self.session.execute(stmt).scalars():
             history[operation.portfolio_id].append(operation)
         return history
+
+    def owner_has_operations(self, owner_id: int) -> bool:
+        """Whether any of the owner's portfolios has an operation."""
+        stmt = select(
+            exists().where(
+                Operation.portfolio_id == Portfolio.id, Portfolio.owner_id == owner_id
+            )
+        )
+        return bool(self.session.execute(stmt).scalar())
 
     def portfolio_ids_with_asset(self, asset_id: int) -> list[int]:
         """The portfolios that ever traded or received income from the asset

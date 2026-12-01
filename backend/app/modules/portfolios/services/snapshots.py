@@ -122,6 +122,12 @@ class _HistoryMissingError(Exception):
 _UNFILLABLE: dict[int, date] = {}
 
 
+def unfillable_day(portfolio_id: int) -> date | None:
+    """The day a background rebuild found a gap in the portfolio's closes that the
+    provider could not fill, if any."""
+    return _UNFILLABLE.get(portfolio_id)
+
+
 class SnapshotService:
     """Daily rows and the return of the owner's portfolios.
 
