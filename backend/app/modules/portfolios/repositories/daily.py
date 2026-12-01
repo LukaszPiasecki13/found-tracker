@@ -56,6 +56,28 @@ class DailyRepository(SQLRepository):
         )
         return {row.portfolio_id: row for row in self.session.execute(stmt).scalars()}
 
+    def list_range(
+        self, portfolio_ids: Sequence[int], first_day: date, last_day: date
+    ) -> dict[int, list[PortfolioDaily]]:
+        """The stored days `first_day..last_day` (inclusive) of many portfolios in
+        one query, each portfolio's rows in day order; every requested id has an
+        entry, empty when it has no row in the range."""
+        rows: dict[int, list[PortfolioDaily]] = {pid: [] for pid in portfolio_ids}
+        if not portfolio_ids or first_day > last_day:
+            return rows
+        stmt = (
+            select(PortfolioDaily)
+            .where(
+                PortfolioDaily.portfolio_id.in_(portfolio_ids),
+                PortfolioDaily.day >= first_day,
+                PortfolioDaily.day <= last_day,
+            )
+            .order_by(PortfolioDaily.portfolio_id, PortfolioDaily.day)
+        )
+        for row in self.session.scalars(stmt):
+            rows[row.portfolio_id].append(row)
+        return rows
+
     def delete_from(self, portfolio_id: int, day: date) -> None:
         """Delete the rows from `day` on (inclusive)."""
         self.session.execute(
