@@ -112,6 +112,13 @@ interface Model {
 const legPrice = (leg: Leg): number => close(leg.ticker ?? '', dayAgo(leg.ago));
 const legFx = (leg: Leg): number => fxRate(quoteOf(leg.ticker ?? ''), 'PLN');
 
+/**
+ * The day whose close values `day`: the chart range ends on the Warsaw date, which is a day
+ * ahead of UTC late in the evening, and the stored series hold the market still after today
+ * (UTC) instead of asking the provider for a price of the future.
+ */
+const heldDay = (day: string): string => (day > todayUtc() ? todayUtc() : day);
+
 /** Expected vectors of `legs` over `[start, end]` in PLN. */
 function buildModel(source: Leg[], start: string, end: string): Model {
   const length = dayDiff(end, start) + 1;
@@ -144,7 +151,7 @@ function buildModel(source: Leg[], start: string, end: string): Model {
   const totalValue = dates.map((day, i) =>
     Object.entries(quantities).reduce(
       (sum, [ticker, series]) =>
-        sum + (series[i] ?? 0) * close(ticker, day) * fxRate(quoteOf(ticker), 'PLN'),
+        sum + (series[i] ?? 0) * close(ticker, heldDay(day)) * fxRate(quoteOf(ticker), 'PLN'),
       0
     )
   );
