@@ -446,3 +446,22 @@ def test_stored_rate_vector_equals_the_calculator_rate_vector() -> None:
 
     _close(vector, expected)
     assert END in _days()
+
+
+def test_stored_rate_vector_needs_observed_rates_not_just_todays_synthetic_one() -> (
+    None
+):
+    fx = MagicMock()
+    fx.history.return_value = [
+        SimpleNamespace(
+            rate_date=date(2025, 1, 6),
+            rate=D("4"),
+            source="nbp",
+            is_synthetic=True,
+        )
+    ]
+
+    with pytest.raises(StoredSeriesUnavailable) as raised:
+        stored_rate_vector(fx, "USD", "PLN", _midnight(date(2025, 1, 2)), 5)
+
+    assert raised.value.reason == "account_rate_missing"

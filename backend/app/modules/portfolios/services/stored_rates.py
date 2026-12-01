@@ -15,6 +15,7 @@ from app.modules.portfolios.services.series import (
     Vector,
     carried_into,
     filled_series,
+    reaches,
 )
 from app.modules.portfolios.services.stored_vectors import StoredSeriesUnavailable
 
@@ -27,7 +28,7 @@ def stored_rate_vector(
     last rate before it, the first day the last stored one just before the range,
     leading gaps the first rate after them); 1 for the same currency. Raises
     StoredSeriesUnavailable (`account_rate_missing`) when the pair has no stored
-    rate at all."""
+    rate at all, or none observed since the range opens."""
     if currency == target:
         return np.ones(length, dtype=float)
     first = start.date()
@@ -37,6 +38,12 @@ def stored_rate_vector(
         from_date=first - timedelta(days=LOOKBACK_DAYS),
         to_date=first + timedelta(days=length - 1),
     )
+    # Only observed rates say the history was fetched: today's synthetic rate the
+    # daily refresh stores alone would be stretched over the whole range by the fill
+    # (the calculator backfills first, `VectorCalculator._stored_rates`).
+    solid = [row.rate_date for row in rows if not row.is_synthetic]
+    if not reaches(solid, first, first):
+        raise StoredSeriesUnavailable("account_rate_missing")
     history = daily_rates(rows)
     values: list[float | None] = []
     for offset in range(length):
