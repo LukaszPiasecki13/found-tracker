@@ -43,8 +43,10 @@ def _row(day: date, source: str = "yahoo", close: str = "10", **extra: object):
 
 
 @pytest.fixture
-def service(price_repo: MagicMock, asset_repo: MagicMock) -> PriceService:
-    return PriceService(price_repo, asset_repo, today=lambda: TODAY)
+def service(
+    price_repo: MagicMock, asset_repo: MagicMock, change_repo: MagicMock
+) -> PriceService:
+    return PriceService(price_repo, asset_repo, change_repo, today=lambda: TODAY)
 
 
 # --- find_close ---
@@ -357,6 +359,31 @@ def test_set_manual_price_upserts_a_manual_row_and_syncs_the_cache(
     session.commit.assert_called_once()
 
 
+def test_set_manual_price_records_change(
+    service: PriceService,
+    price_repo: MagicMock,
+    asset_repo: MagicMock,
+    change_repo: MagicMock,
+) -> None:
+    asset_repo.get_by_id.return_value = _asset()
+    price_repo.latest_day_rows.return_value = []
+
+    service.set_manual_price(1, date(2026, 9, 1), Decimal("40"))
+
+    change_repo.add_price.assert_called_once_with(1, date(2026, 9, 1))
+
+
+def test_set_manual_price_rejection_records_no_change(
+    service: PriceService, asset_repo: MagicMock, change_repo: MagicMock
+) -> None:
+    asset_repo.get_by_id.return_value = _asset()
+
+    with pytest.raises(FutureDateError):
+        service.set_manual_price(1, date(2026, 10, 3), Decimal("40"))
+
+    change_repo.add_price.assert_not_called()
+
+
 def test_a_backdated_manual_price_does_not_move_the_cache_off_a_newer_close(
     service: PriceService, price_repo: MagicMock, asset_repo: MagicMock
 ) -> None:
@@ -431,6 +458,21 @@ def test_delete_manual_price_removes_the_manual_row_and_resyncs(
     price_repo.delete.assert_called_once_with(manual)
     assert asset.current_price == Decimal("40")
     session.commit.assert_called_once()
+
+
+def test_delete_manual_price_records_change(
+    service: PriceService,
+    price_repo: MagicMock,
+    asset_repo: MagicMock,
+    change_repo: MagicMock,
+) -> None:
+    asset_repo.get_by_id.return_value = _asset()
+    price_repo.find.return_value = _row(date(2026, 9, 1), "manual")
+    price_repo.latest_day_rows.return_value = []
+
+    service.delete_manual_price(1, date(2026, 9, 1))
+
+    change_repo.add_price.assert_called_once_with(1, date(2026, 9, 1))
 
 
 def test_deleting_the_last_price_keeps_the_cached_one(

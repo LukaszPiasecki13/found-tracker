@@ -5,6 +5,7 @@ from app.modules.assets.services.assets import AssetService
 from app.modules.assets.services.currencies import CurrencyService
 from app.modules.assets.services.fx_rates import FxRateService
 from app.modules.assets.services.market_data import MarketDataService
+from app.modules.assets.services.price_changes import PriceChangeService
 from app.modules.assets.services.prices import PriceService
 
 __all__ = [
@@ -13,5 +14,6 @@ __all__ = [
     "CurrencyService",
     "FxRateService",
     "MarketDataService",
+    "PriceChangeService",
     "PriceService",
 ]

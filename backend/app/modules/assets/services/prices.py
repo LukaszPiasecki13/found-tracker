@@ -26,6 +26,7 @@ from app.modules.assets.exceptions import (
 from app.modules.assets.models.assets import Asset
 from app.modules.assets.models.prices import AssetPrice
 from app.modules.assets.repositories.assets import AssetRepository
+from app.modules.assets.repositories.price_changes import PriceChangeRepository
 from app.modules.assets.repositories.prices import PriceRepository
 
 # A forward-filled series is built day by day; keep one request bounded.
@@ -80,10 +81,12 @@ class PriceService:
         self,
         price_repository: PriceRepository,
         asset_repository: AssetRepository,
+        change_repository: PriceChangeRepository,
         today: Callable[[], date] = utc_today,
     ) -> None:
         self._prices = price_repository
         self._assets = asset_repository
+        self._changes = change_repository
         self._today = today
 
     # --- Reads ---
@@ -247,7 +250,8 @@ class PriceService:
         currency_id: int | None = None,
     ) -> AssetPrice:
         """Record (or replace) the manual close of `price_date`. Manual always
-        wins over a provider on the same day. Raises AssetNotFoundError,
+        wins over a provider on the same day; the change is logged in the same
+        transaction (ADR-0016 item 4). Raises AssetNotFoundError,
         AssetArchivedError, FutureDateError, PriceCurrencyMismatchError."""
         with self._prices.transaction():
             asset = self._assets.get_by_id(asset_id)
@@ -265,11 +269,13 @@ class PriceService:
                 source=SOURCE_MANUAL,
                 is_synthetic=False,
             )
+            self._changes.add_price(asset.id, price_date)
             self.sync_current_price(asset)
             return row
 
     def delete_manual_price(self, asset_id: int, price_date: date) -> None:
-        """Remove the manual close of `price_date`. Raises AssetNotFoundError,
+        """Remove the manual close of `price_date` (logged like a set). Raises
+        AssetNotFoundError,
         AssetArchivedError, PriceNotFoundError."""
         with self._prices.transaction():
             asset = self._assets.get_by_id(asset_id)
@@ -279,6 +285,7 @@ class PriceService:
             if row is None:
                 raise PriceNotFoundError
             self._prices.delete(row)
+            self._changes.add_price(asset.id, price_date)
             self.sync_current_price(asset)
 
     # --- Cores for the refresh and for AssetService (caller owns the transaction) ---

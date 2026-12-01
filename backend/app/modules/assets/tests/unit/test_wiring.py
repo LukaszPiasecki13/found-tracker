@@ -9,6 +9,7 @@ from app.modules.assets.services import (
     CurrencyService,
     FxRateService,
     MarketDataService,
+    PriceChangeService,
     PriceService,
 )
 
@@ -28,6 +29,7 @@ def test_builders_assemble_every_service_on_one_session() -> None:
     assert isinstance(wiring.build_market_data_service(session), MarketDataService)
     assert isinstance(wiring.build_price_service(session), PriceService)
     assert isinstance(wiring.build_fx_rate_service(session), FxRateService)
+    assert isinstance(wiring.build_price_change_service(session), PriceChangeService)
     # Every repository in the graph shares the request session (ADR-0001).
     assert asset_service._repo.session is session
     assert asset_service._asset_classes._repo.session is session
@@ -36,10 +38,12 @@ def test_builders_assemble_every_service_on_one_session() -> None:
     assert asset_service._market_data._currency_repo.session is session
     assert asset_service._prices._prices.session is session
     assert asset_service._prices._assets.session is session
+    assert asset_service._prices._changes.session is session
     assert asset_service._market_data._prices._prices.session is session
     assert asset_service._market_data._fx_rates._rates.session is session
     assert asset_service._market_data._fx_rates._currencies.session is session
     assert asset_service._currencies._fx_rates._rates.session is session
+    assert asset_service._currencies._fx_rates._changes.session is session
 
 
 def test_production_provider_is_yahoo_finance() -> None:
