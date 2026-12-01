@@ -103,6 +103,9 @@ def snapshots() -> MagicMock:
     """`SnapshotService`: the time-weighted return is its business, not this one's."""
     snapshots = MagicMock()
     snapshots.twr.return_value = TwrResult(D("12.3456"))
+    snapshots.twr_many.side_effect = lambda items: {
+        portfolio.id: TwrResult(D("12.3456")) for portfolio, _ in items
+    }
     return snapshots
 
 
@@ -320,14 +323,46 @@ def test_list_summaries_values_each_portfolio_and_rounds_at_the_boundary(
     # The return is the snapshots' time-weighted one, valued at the total value.
     assert summary.total_return_pct == D("12.3456")
     assert summary.return_method == "daily_pp_v1"
-    [call] = snapshots.twr.call_args_list
-    assert call.args[1] == D("593.8999")
+    [call] = snapshots.twr_many.call_args_list
+    [(_, value)] = call.args[0]
+    assert value == D("593.8999")
+    snapshots.twr.assert_not_called()
     assert summary.total_fees == D("1.75")
     assert summary.rate_missing is False
     assert summary.base_currency.id == 1
     body = summary.model_dump(mode="json")
     assert body["positions_value"] == 493.9
     assert body["cash_balance"] == 100.0
+
+
+def test_list_summaries_calls_twr_many_once(
+    service: PortfolioService,
+    portfolio_repo: MagicMock,
+    snapshots: MagicMock,
+) -> None:
+    portfolios = [_portfolio(id=n, name=f"P{n}") for n in (1, 2, 3)]
+    portfolio_repo.list_by_owner.return_value = portfolios
+    snapshots.twr_many.side_effect = lambda items: {
+        portfolio.id: TwrResult(D(str(portfolio.id))) for portfolio, _ in items
+    }
+
+    summaries = service.list_summaries(7)
+
+    snapshots.twr_many.assert_called_once()
+    [items] = snapshots.twr_many.call_args.args
+    assert [portfolio.id for portfolio, _ in items] == [1, 2, 3]
+    assert [s.total_return_pct for s in summaries] == [D("1"), D("2"), D("3")]
+    snapshots.twr.assert_not_called()
+
+
+def test_list_summaries_of_no_portfolios_asks_for_no_return(
+    service: PortfolioService, portfolio_repo: MagicMock, snapshots: MagicMock
+) -> None:
+    portfolio_repo.list_by_owner.return_value = []
+
+    assert service.list_summaries(7) == []
+
+    snapshots.twr_many.assert_not_called()
 
 
 def test_get_detail_has_valued_positions_with_weights(

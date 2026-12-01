@@ -1,7 +1,7 @@
 ---
 id: be-architecture
 status: current
-last_reviewed: 2026-11-28
+last_reviewed: 2026-12-01
 type: mixed
 scope: backend/architecture
 applies_to:
@@ -173,7 +173,7 @@ Elementy współdzielone przez wszystkie moduły. **Bez logiki biznesowej.**
 | Plik | Odpowiedzialność |
 |---|---|
 | `base.py` | `DeclarativeBase`; wszystkie modele ORM z niej dziedziczą |
-| `factory.py` | `SQLConnectionFactory`: cache silników, `sessionmaker` (`expire_on_commit=False`), zależność sesji żądania, `create_session_scope`; schemat Postgresa ustawiany `SET LOCAL search_path` na każdą transakcję (pooler Supabase gubi ustawienia sesyjne) |
+| `factory.py` | `SQLConnectionFactory`: cache silników, `sessionmaker` (`expire_on_commit=False`), zależność sesji żądania, `create_session_scope`; schemat Postgresa ustawiany `SET LOCAL search_path` na każdą transakcję (pooler Supabase gubi ustawienia sesyjne); zamiast `pool_pre_ping` `install_idle_ping` sprawdza (`do_ping`) tylko połączenie bezczynne w puli dłużej niż 10 s, a martwe zastępuje świeżym |
 | `repository.py` | `SQLRepository`: baza repozytoriów, `transaction()`, `recover_on_db_error()`, `savepoint()`, `flush()`, `commit()`, `rollback()`, `refresh()` |
 | `models_registry.py` | Import wszystkich modeli dla Alembic `autogenerate` — **każdy nowy model musi być tu zarejestrowany** |
 | `../market_data/yahoo.py` | `YahooFinanceProvider` — adapter portu `core/market_data.py`, jedyny import `yfinance`; wybiera go `assets/wiring.py` |

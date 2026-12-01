@@ -6,7 +6,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import Select, select
-from sqlalchemy.orm import joinedload, selectinload
+from sqlalchemy.orm import contains_eager, joinedload, selectinload
 
 from app.infrastructure.sql.repository import SQLRepository
 from app.modules.assets.models import Asset
@@ -31,10 +31,15 @@ class OperationRepository(SQLRepository):
         self, owner_id: int, portfolio_name: str | None = None
     ) -> list[Operation]:
         """The owner's operations, newest first (`operation_date`, then
-        `created_at`); `portfolio_name` narrows to one portfolio."""
+        `created_at`); `portfolio_name` narrows to one portfolio. Each carries its
+        portfolio and the portfolio's base currency, so reading them is no query
+        per portfolio."""
         stmt = (
             _with_asset()
             .join(Portfolio, Operation.portfolio_id == Portfolio.id)
+            .options(
+                contains_eager(Operation.portfolio).joinedload(Portfolio.base_currency)
+            )
             .where(Portfolio.owner_id == owner_id)
             .order_by(Operation.operation_date.desc(), Operation.created_at.desc())
         )
@@ -56,6 +61,30 @@ class OperationRepository(SQLRepository):
             .execution_options(populate_existing=True)
         )
         return list(self.session.execute(stmt).scalars())
+
+    def list_by_portfolios(
+        self, portfolio_ids: Sequence[int]
+    ) -> dict[int, list[Operation]]:
+        """`list_by_portfolio` of many portfolios in one query (and one for the
+        assets): every requested id has an entry, empty for a portfolio without
+        operations. The assets come with the operations."""
+        history: dict[int, list[Operation]] = {pid: [] for pid in portfolio_ids}
+        if not history:
+            return history
+        stmt = (
+            _with_asset()
+            .where(Operation.portfolio_id.in_(history))
+            .order_by(
+                Operation.portfolio_id,
+                Operation.operation_date.asc(),
+                Operation.created_at.asc(),
+                Operation.id.asc(),
+            )
+            .execution_options(populate_existing=True)
+        )
+        for operation in self.session.execute(stmt).scalars():
+            history[operation.portfolio_id].append(operation)
+        return history
 
     def list_by_import_batch(self, import_batch_id: int) -> list[Operation]:
         """The operations an import batch recorded."""

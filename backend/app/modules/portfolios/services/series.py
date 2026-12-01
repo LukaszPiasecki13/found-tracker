@@ -4,7 +4,7 @@ Floats only here (ADR-0010: chart data); money stays `Decimal` until a running
 total is written into a vector."""
 
 from collections.abc import Iterable
-from datetime import date
+from datetime import date, timedelta
 
 import numpy as np
 from numpy.typing import NDArray
@@ -32,6 +32,16 @@ def filled_series(closes: list[float | None], label: str) -> list[float]:
 # How far before a range start a close or rate is looked up, so a range that opens on a
 # weekend or holiday starts from the last close before it, not the next one.
 LOOKBACK_DAYS = 7
+
+
+def closes_window(start: date, end: date) -> tuple[date, date]:
+    """The days of stored closes a range `start..end` is read over: from the
+    lookback before `start` to the day before `end` (a single-day range reads its
+    own day). The one place that says it, so a prefetch and the reads that follow
+    it ask for the same window."""
+    return start - timedelta(days=LOOKBACK_DAYS), max(start, end - timedelta(days=1))
+
+
 # A stored value this many days or fewer before a day still covers it (a weekend, a
 # holiday); older ones are stale and never stretched over a range.
 REACH_DAYS = 4

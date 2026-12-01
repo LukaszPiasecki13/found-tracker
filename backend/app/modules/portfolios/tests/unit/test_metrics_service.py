@@ -98,6 +98,10 @@ class FakeStore:
     stored_fx: dict[str, dict[date, Decimal]] = field(default_factory=dict)
     # Stored closes taken mid-session (what the daily refresh writes for today).
     synthetic: dict[str, set[date]] = field(default_factory=dict)
+    # What reached the price service: single reads and batches (asset ids).
+    series_reads: list[int] = field(default_factory=list)
+    series_many_reads: list[list[int]] = field(default_factory=list)
+    fx_history_reads: list[str] = field(default_factory=list)
 
     def _ticker(self, asset_id: int) -> str:
         for operation in self.operations:
@@ -107,8 +111,37 @@ class FakeStore:
 
     # PriceService
     def series(
-        self, asset_id: int, *, from_date: date, to_date: date
+        self,
+        asset_id: int,
+        *,
+        from_date: date,
+        to_date: date,
+        source: str | None = None,
+        fill: str = "none",
     ) -> SimpleNamespace:
+        self.series_reads.append(asset_id)
+        return self._series(asset_id, from_date, to_date)
+
+    def series_many(
+        self,
+        asset_ids: list[int],
+        *,
+        from_date: date,
+        to_date: date,
+        source: str | None = None,
+        fill: str = "none",
+    ) -> dict[int, SimpleNamespace]:
+        self.series_many_reads.append(list(asset_ids))
+        return {
+            asset_id: self._series(asset_id, from_date, to_date)
+            for asset_id in asset_ids
+        }
+
+    def latest_quotes(self, assets: list[SimpleNamespace]) -> dict[int, object]:
+        """No stored quote is reported: `find_close` answers every read."""
+        return {}
+
+    def _series(self, asset_id: int, from_date: date, to_date: date) -> SimpleNamespace:
         closes = self.stored.get(self._ticker(asset_id), {})
         items = [
             SimpleNamespace(
@@ -164,6 +197,7 @@ class FakeStore:
         to_date: date | None = None,
         source: str | None = None,
     ) -> list[SimpleNamespace]:
+        self.fx_history_reads.append(f"{from_code}{to_code}")
         rates = self.stored_fx.get(f"{from_code}{to_code}", {})
         return [
             SimpleNamespace(

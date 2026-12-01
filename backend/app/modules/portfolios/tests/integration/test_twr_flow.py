@@ -167,3 +167,55 @@ def test_the_return_is_time_weighted_cached_and_rebuilt_after_a_back_dated_chang
     # before is +6.67% (the new money earned nothing, the shares +10% on 1000).
     assert changed["total_value"] == 1600
     assert changed["total_return_pct"] == pytest.approx(6.6667, abs=1e-3)
+
+
+def test_the_list_gives_the_return_of_the_detail(
+    integration_client: TestClient,
+    integration_session: Session,
+    integration_data: IntegrationData,
+    auth_headers: dict[str, str],
+    fake_provider: FakeMarketDataProvider,
+) -> None:
+    pln = _currency(integration_session)
+    asset = _asset(integration_session, integration_data, pln, "110")
+    fake_provider.history[asset.ticker] = _history()
+    ids = []
+    for suffix in ("a", "b"):
+        portfolio_id = _post(
+            integration_client,
+            auth_headers,
+            "/portfolios/",
+            {"name": integration_data.value(suffix), "base_currency_id": pln.id},
+        )["id"]
+        ids.append(portfolio_id)
+        for payload in (
+            {"operation_type": "deposit", "amount": 1000, "operation_date": _when(2)},
+            {
+                "operation_type": "buy",
+                "asset_id": asset.id,
+                "quantity": 10,
+                "price": 100,
+                "operation_date": _when(3),
+            },
+        ):
+            _post(
+                integration_client,
+                auth_headers,
+                "/portfolios/operations",
+                {"portfolio_id": portfolio_id, **payload},
+            )
+    details = {pid: _detail(integration_client, auth_headers, pid) for pid in ids}
+
+    listed = integration_client.get("/portfolios/", headers=auth_headers)
+
+    assert listed.status_code == 200, listed.text
+    by_id = {item["id"]: item for item in listed.json()}
+    for pid in ids:
+        for field in (
+            "total_value",
+            "total_return_pct",
+            "return_method",
+            "return_pending",
+        ):
+            assert by_id[pid][field] == details[pid][field]
+    assert by_id[ids[0]]["total_return_pct"] == pytest.approx(10)

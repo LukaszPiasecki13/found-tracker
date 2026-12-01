@@ -1,10 +1,12 @@
 """Price history repository for data access."""
 
+from collections.abc import Sequence
 from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import aliased
 
 from app.infrastructure.sql.repository import SQLRepository
 from app.modules.assets.constants import SOURCE_MANUAL
@@ -116,6 +118,49 @@ class PriceRepository(SQLRepository):
         if source is not None:
             stmt = stmt.where(AssetPrice.source == source)
         stmt = stmt.order_by(AssetPrice.price_date, AssetPrice.source)
+        return list(self.session.execute(stmt).scalars())
+
+    def list_for_assets(
+        self,
+        asset_ids: Sequence[int],
+        *,
+        from_date: date,
+        up_to: date,
+        source: str | None = None,
+        carry_before_from: bool = False,
+    ) -> list[AssetPrice]:
+        """Observations of many assets between `from_date` and `up_to` (inclusive),
+        in one query, ordered by asset, day and source. With `carry_before_from`
+        each asset's reading starts at its last day not after `from_date`, the one
+        a forward fill carries into the range, so no older row is read."""
+        if not asset_ids:
+            return []
+        stmt = select(AssetPrice).where(
+            AssetPrice.asset_id.in_(asset_ids), AssetPrice.price_date <= up_to
+        )
+        if source is not None:
+            stmt = stmt.where(AssetPrice.source == source)
+        if carry_before_from:
+            older = aliased(AssetPrice)
+            carrier = (
+                select(func.max(older.price_date))
+                .where(
+                    older.asset_id == AssetPrice.asset_id,
+                    older.price_date <= from_date,
+                )
+                .correlate(AssetPrice)
+            )
+            if source is not None:
+                carrier = carrier.where(older.source == source)
+            stmt = stmt.where(
+                AssetPrice.price_date
+                >= func.coalesce(carrier.scalar_subquery(), from_date)
+            )
+        else:
+            stmt = stmt.where(AssetPrice.price_date >= from_date)
+        stmt = stmt.order_by(
+            AssetPrice.asset_id, AssetPrice.price_date, AssetPrice.source
+        )
         return list(self.session.execute(stmt).scalars())
 
     def latest_day_rows(

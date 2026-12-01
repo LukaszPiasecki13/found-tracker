@@ -49,9 +49,6 @@ import numpy as np
 from app.modules.assets.exceptions import RateMissingError as AssetRateMissingError
 from app.modules.assets.models.assets import Asset
 from app.modules.assets.services.assets import AssetService
-from app.modules.assets.services.fx_rates import FxRateService
-from app.modules.assets.services.market_data import MarketDataService
-from app.modules.assets.services.prices import PriceService
 from app.modules.portfolios.domain import OperationType
 from app.modules.portfolios.exceptions import (
     PriceDataMissingError,
@@ -59,6 +56,11 @@ from app.modules.portfolios.exceptions import (
 )
 from app.modules.portfolios.models import Operation
 from app.modules.portfolios.services.benchmarks import benchmark_vectors
+from app.modules.portfolios.services.market_reads import (
+    FxReads,
+    MarketCalls,
+    PriceReads,
+)
 from app.modules.portfolios.services.operation_flows import (
     asset_class_name,
     asset_currency,
@@ -77,6 +79,7 @@ from app.modules.portfolios.services.series import (
     LOOKBACK_DAYS,
     Vector,
     carried_into,
+    closes_window,
     filled_series,
     reaches,
 )
@@ -97,9 +100,9 @@ class VectorCalculator:
         operations: Sequence[Operation],
         start: datetime,
         end: datetime,
-        market_data: MarketDataService,
-        prices: PriceService,
-        fx_rates: FxRateService,
+        market_data: MarketCalls,
+        prices: PriceReads,
+        fx_rates: FxReads,
         asset_service: AssetService | None = None,
         benchmarks_json: str | None = None,
     ) -> None:
@@ -238,8 +241,7 @@ class VectorCalculator:
         single-day range (`start == end`) reads that day. Also the days of the
         closes that are not synthetic (a provider's or manual observation, not a
         quote taken mid-session): only those say the history was fetched (ADR-0024)."""
-        last = max(start, end - timedelta(days=1))
-        first = start - timedelta(days=LOOKBACK_DAYS)
+        first, last = closes_window(start, end)
         series = self._prices.series(asset_id, from_date=first, to_date=last)
         closes = {item.day: item.close for item in series.items}
         return closes, [item.day for item in series.items if not item.is_synthetic]

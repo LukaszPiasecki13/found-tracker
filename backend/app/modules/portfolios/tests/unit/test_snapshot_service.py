@@ -90,7 +90,12 @@ def _series(closes: Callable[[date], Decimal]) -> Callable[..., SimpleNamespace]
     """`PriceService.series(fill="forward")` with a close for every day."""
 
     def series(
-        asset_id: int, *, from_date: date, to_date: date, fill: str
+        asset_id: int,
+        *,
+        from_date: date,
+        to_date: date,
+        fill: str,
+        source: str | None = None,
     ) -> SimpleNamespace:
         days = [
             from_date + timedelta(days=i) for i in range((to_date - from_date).days + 1)
@@ -732,3 +737,188 @@ def test_a_gap_the_provider_could_not_fill_ends_the_waiting_for_the_day(
     assert service.twr(portfolio, D("1100")) is None
     today[0] = TODAY + timedelta(days=1)
     assert service.twr(portfolio, D("1100")) == TWR_PENDING
+
+
+# --- several portfolios at once (`twr_many`) ---
+
+PENDING_ASSET = SimpleNamespace(id=6, currency_id=1)
+FOREIGN_ASSET = SimpleNamespace(id=7, currency_id=2)
+PRICELESS_ASSET = SimpleNamespace(id=8, currency_id=1)
+
+
+def _stored_row(day: date, index: str, value: str = "1000") -> SimpleNamespace:
+    return SimpleNamespace(
+        day=day,
+        value=D(value),
+        cash=D("0"),
+        inflow=D("0"),
+        outflow=D("0"),
+        r_day=D("0"),
+        twr_index=D(index),
+    )
+
+
+class _Scenario:
+    """Eight portfolios, each exercising another branch of the return."""
+
+    def __init__(self) -> None:
+        d5 = date(2026, 1, 5)
+        deposit = _deposit(d5, "1000")
+        self.portfolios = {n: _portfolio(id=n) for n in range(1, 9)}
+        self.portfolios[2].dirty_from = date(2026, 1, 7)
+        self.portfolios[5].base_currency_id = 1
+        self.history: dict[int, list[SimpleNamespace]] = {
+            1: [deposit, _buy(d5, "10", "100")],
+            2: [deposit, _buy(d5, "10", "100")],
+            3: [deposit, _buy(d5, "10", "100")],
+            4: [deposit, _buy(d5, "10", "100", asset=PENDING_ASSET)],
+            5: [deposit, _buy(d5, "10", "100", asset=FOREIGN_ASSET)],
+            6: [deposit, _buy(d5, "10", "100", asset=PRICELESS_ASSET)],
+            7: [],
+            8: [deposit, _buy(d5, "10", "100")],
+        }
+        self.rows: dict[int, list[SimpleNamespace]] = {
+            1: [_stored_row(date(2026, 1, d), "1.1") for d in (5, 6, 7, 8)],
+            2: [_stored_row(date(2026, 1, d), "1") for d in (5, 6)],
+            3: [_stored_row(date(2026, 1, d), "1") for d in (5, 6)],
+        }
+        self.values: dict[int, Decimal | None] = {n: D("1210") for n in self.portfolios}
+        self.values[8] = None
+
+    def items(self) -> list[tuple[Any, Decimal | None]]:
+        return [(self.portfolios[n], self.values[n]) for n in self.portfolios]
+
+
+@pytest.fixture
+def scenario() -> _Scenario:
+    return _Scenario()
+
+
+@pytest.fixture
+def many(
+    scenario: _Scenario,
+    session: MagicMock,
+    prices: MagicMock,
+    market_data: MagicMock,
+    portfolio_repo: MagicMock,
+    operation_repo: MagicMock,
+) -> SnapshotService:
+    daily = MagicMock()
+    daily.rollback = session.rollback
+    daily.recover_on_db_error = partial(SQLRepository.recover_on_db_error, daily)
+
+    def last_row(
+        portfolio_id: int, *, before: date | None = None
+    ) -> SimpleNamespace | None:
+        rows = [
+            row
+            for row in scenario.rows.get(portfolio_id, [])
+            if before is None or row.day < before
+        ]
+        return max(rows, key=lambda row: row.day, default=None)
+
+    def last_rows(
+        portfolio_ids: list[int], *, before: dict[int, date] | None = None
+    ) -> dict[int, SimpleNamespace]:
+        found = {}
+        for pid in portfolio_ids:
+            row = last_row(pid, before=(before or {}).get(pid))
+            if row is not None:
+                found[pid] = row
+        return found
+
+    daily.last_row.side_effect = last_row
+    daily.last_rows.side_effect = last_rows
+    operation_repo.list_by_portfolio.side_effect = lambda pid: list(
+        scenario.history[pid]
+    )
+    operation_repo.list_by_portfolios.side_effect = lambda ids: {
+        pid: list(scenario.history[pid]) for pid in ids
+    }
+    prices.latest_quotes.side_effect = lambda assets: {
+        a.id: SimpleNamespace(source="yahoo")
+        for a in assets
+        if a.id != PRICELESS_ASSET.id
+    }
+    prices.find_close.side_effect = lambda asset_id, day: (
+        None if asset_id == PENDING_ASSET.id else SimpleNamespace(price_date=day)
+    )
+    closes = _series(_closes)
+    prices.series_many.side_effect = lambda ids, *, from_date, to_date, **kw: {
+        asset_id: closes(asset_id, from_date=from_date, to_date=to_date, **kw)
+        for asset_id in ids
+    }
+    return SnapshotService(
+        portfolio_repo,
+        daily,
+        operation_repo,
+        prices,
+        market_data,
+        DailySnapshotBuilder(PortfolioLedger()),
+        today=lambda: TODAY,
+    )
+
+
+def test_twr_many_matches_twr_per_portfolio(
+    many: SnapshotService, scenario: _Scenario
+) -> None:
+    expected = {p.id: many.twr(p, value) for p, value in scenario.items()}
+
+    result = many.twr_many(scenario.items())
+
+    assert result == expected
+    # The scenario covers every branch: a return, a pending one, none at all.
+    assert expected[1] is not None and expected[1].pct is not None
+    assert expected[4] == TWR_PENDING
+    assert expected[7] is None and expected[8] is None
+    assert expected[5] is not None and "trade_fx" in expected[5].method
+    assert expected[6] is not None and "last_trade" in expected[6].method
+    assert expected[2] == expected[3]
+
+
+def test_twr_many_loads_everything_in_a_fixed_number_of_calls(
+    many: SnapshotService, scenario: _Scenario, prices: MagicMock
+) -> None:
+    operations = many._operations
+
+    many.twr_many(scenario.items())
+
+    operations.list_by_portfolio.assert_not_called()
+    operations.list_by_portfolios.assert_called_once()
+    prices.latest_quotes.assert_called_once()
+    assert many._daily.last_rows.call_count <= 2
+    many._daily.last_row.assert_not_called()
+
+
+def test_twr_many_of_nothing_loads_nothing(
+    many: SnapshotService, prices: MagicMock
+) -> None:
+    assert many.twr_many([]) == {}
+
+    many._operations.list_by_portfolios.assert_not_called()
+    prices.latest_quotes.assert_not_called()
+
+
+def test_twr_many_falls_back_to_each_portfolio_when_the_batch_load_fails(
+    many: SnapshotService, scenario: _Scenario, session: MagicMock
+) -> None:
+    from sqlalchemy.exc import OperationalError
+
+    expected = {p.id: many.twr(p, value) for p, value in scenario.items()}
+    many._daily.last_rows.side_effect = OperationalError("SELECT", {}, None)
+
+    result = many.twr_many(scenario.items())
+
+    assert result == expected
+    session.rollback.assert_called()
+
+
+def test_the_caches_of_one_call_are_not_kept_for_the_next(
+    many: SnapshotService, scenario: _Scenario, prices: MagicMock
+) -> None:
+    many.twr_many(scenario.items())
+    calls = prices.series_many.call_count
+
+    many.twr_many(scenario.items())
+
+    assert prices.series_many.call_count == 2 * calls

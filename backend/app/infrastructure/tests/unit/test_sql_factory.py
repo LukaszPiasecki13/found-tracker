@@ -9,10 +9,15 @@ from contextlib import suppress
 from unittest.mock import MagicMock, patch
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, scoped_session, sessionmaker
 
-from app.infrastructure.sql.factory import SQLConnectionFactory, _mask_url
+from app.infrastructure.sql.factory import (
+    SQLConnectionFactory,
+    _mask_url,
+    install_idle_ping,
+)
 
 SQLITE_URL = "sqlite:///test.db"
 POSTGRES_URL = "postgresql+psycopg2://user:pass@localhost:5432/testdb"
@@ -56,14 +61,15 @@ class TestSQLConnectionFactory:
         assert call_kwargs["connect_args"] == {}
 
     @patch("app.infrastructure.sql.factory.create_engine")
-    def test_pool_pre_ping_is_enabled(self, mock_create_engine):
-        """Engine is created with pool_pre_ping=True."""
+    def test_pool_pre_ping_is_not_used(self, mock_create_engine):
+        """A ping on every checkout is a round trip to the remote database; the
+        engine pings after idleness instead (`install_idle_ping`)."""
         mock_create_engine.return_value = MagicMock()
 
         factory = SQLConnectionFactory()
         factory.get_or_create_engine(POSTGRES_URL)
 
-        assert mock_create_engine.call_args[1]["pool_pre_ping"] is True
+        assert not mock_create_engine.call_args[1].get("pool_pre_ping")
 
     def test_create_session_factory_returns_scoped_session_by_default(self):
         """Default session factory should be scoped and bind sessions to the engine."""
@@ -365,7 +371,7 @@ class TestSchemaIsolation:
 
     @patch("app.infrastructure.sql.factory.event")
     @patch("app.infrastructure.sql.factory.create_engine")
-    def test_no_listener_without_schema(self, mock_create_engine, mock_event):
+    def test_no_begin_listener_without_schema(self, mock_create_engine, mock_event):
         engine = MagicMock()
         engine.dialect.name = "postgresql"
         mock_create_engine.return_value = engine
@@ -373,3 +379,118 @@ class TestSchemaIsolation:
         SQLConnectionFactory().get_or_create_engine(POSTGRES_URL)
 
         mock_event.listen.assert_not_called()
+
+
+class TestIdlePing:
+    """A connection is pinged on checkout only after it sat in the pool for a
+    while: after the host slept or the pooler restarted every pooled connection is
+    dead and idle, while one used a moment ago needs no extra round trip."""
+
+    @pytest.fixture
+    def now(self) -> list[float]:
+        return [1000.0]
+
+    @pytest.fixture
+    def engine(self, tmp_path, now):
+        engine = create_engine(
+            f"sqlite:///{tmp_path / 'idle.db'}",
+            connect_args={"check_same_thread": False},
+        )
+        install_idle_ping(engine, idle_seconds=10.0, clock=lambda: now[0])
+        yield engine
+        engine.dispose()
+
+    @staticmethod
+    def _use(engine) -> None:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+
+    @staticmethod
+    def _close_pooled_connection(engine) -> None:
+        raw = engine.raw_connection()
+        driver = raw.driver_connection
+        raw.close()  # back in the pool, which has no idea ...
+        driver.close()  # ... that the server went away
+
+    def test_a_hot_connection_is_not_pinged(self, engine, now) -> None:
+        self._use(engine)
+        now[0] += 3
+
+        with patch.object(
+            engine.dialect, "do_ping", wraps=engine.dialect.do_ping
+        ) as ping:
+            self._use(engine)
+            self._use(engine)
+
+        ping.assert_not_called()
+
+    def test_a_new_connection_is_not_pinged(self, engine) -> None:
+        with patch.object(engine.dialect, "do_ping") as ping:
+            self._use(engine)
+
+        ping.assert_not_called()
+
+    def test_checkout_after_idle_replaces_a_dead_connection(self, engine, now) -> None:
+        self._use(engine)
+        self._close_pooled_connection(engine)
+        now[0] += 60
+
+        self._use(engine)  # no exception: the dead connection was replaced
+
+    def test_two_dead_connections_in_a_row_are_replaced(self, engine, now) -> None:
+        first = engine.raw_connection()
+        second = engine.raw_connection()
+        drivers = [first.driver_connection, second.driver_connection]
+        first.close()
+        second.close()
+        for driver in drivers:
+            driver.close()
+        now[0] += 60
+
+        self._use(engine)
+
+    def test_a_dead_connection_used_while_hot_fails_as_it_would_without_ping(
+        self, engine, now
+    ) -> None:
+        self._use(engine)
+        self._close_pooled_connection(engine)
+        now[0] += 1
+
+        with pytest.raises(Exception, match="closed"):
+            self._use(engine)
+
+    def test_an_error_that_is_not_a_disconnect_is_not_swallowed(
+        self, engine, now
+    ) -> None:
+        self._use(engine)
+        now[0] += 60
+        failure = engine.dialect.loaded_dbapi.OperationalError("disk I/O error")
+
+        with (
+            patch.object(engine.dialect, "do_ping", side_effect=failure),
+            pytest.raises(OperationalError, match="disk I/O"),
+        ):
+            self._use(engine)
+
+    def test_a_mock_engine_gets_no_pool_listener(self) -> None:
+        with patch("app.infrastructure.sql.factory.event") as event:
+            install_idle_ping(MagicMock())
+
+        event.listen.assert_not_called()
+
+    def test_the_factory_installs_the_ping_on_a_real_engine(self, tmp_path) -> None:
+        from sqlalchemy import event as sa_event
+
+        engine = SQLConnectionFactory().get_or_create_engine(
+            f"sqlite:///{tmp_path / 'wired.db'}"
+        )
+        try:
+            assert sa_event.contains(engine.pool, "checkin", _listener_of(engine))
+        finally:
+            engine.dispose()
+
+
+def _listener_of(engine):
+    """The function the pool's `checkin` event runs, whatever its name."""
+    [listener] = engine.pool.dispatch.checkin
+    return listener

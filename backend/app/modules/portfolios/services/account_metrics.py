@@ -25,14 +25,21 @@ from app.modules.assets.services.currencies import CurrencyService
 from app.modules.assets.services.fx_rates import FxRateService
 from app.modules.assets.services.market_data import MarketDataService
 from app.modules.assets.services.prices import PriceService
+from app.modules.portfolios.domain import OperationType
 from app.modules.portfolios.models import Operation
 from app.modules.portfolios.repositories.operations import OperationRepository
 from app.modules.portfolios.schemas.metrics import (
     AccountVectorsQuery,
     PortfolioVectorsResponse,
 )
+from app.modules.portfolios.services.market_reads import (
+    CachedFxRates,
+    CachedMarketData,
+    CachedPrices,
+)
+from app.modules.portfolios.services.operation_flows import asset_of
 from app.modules.portfolios.services.performance import drawdown, twr_index, xirr
-from app.modules.portfolios.services.series import Vector
+from app.modules.portfolios.services.series import Vector, closes_window
 from app.modules.portfolios.services.vector_requests import (
     as_json_value,
     requested_vectors,
@@ -151,6 +158,13 @@ class AccountMetricsService:
         wanted = requested or ACCOUNT_VECTOR_KEYS
         names = [key for key in wanted if key in ACCOUNT_VECTOR_KEYS]
 
+        # One set of read caches for the whole request: a ticker or a currency pair
+        # held in several portfolios is read once, whichever portfolio asks first.
+        prices = CachedPrices(self._prices)
+        fx_rates = CachedFxRates(self._fx_rates)
+        market_data = CachedMarketData(self._market_data, prices, fx_rates)
+        _prefetch(prices, operations, start, end)
+
         totals: dict[str, Vector | dict[str, Vector]] = {}
         dates: list[datetime] = []
         for portfolio_operations in _by_portfolio(operations).values():
@@ -158,9 +172,9 @@ class AccountMetricsService:
                 portfolio_operations,
                 start,
                 end,
-                self._market_data,
-                self._prices,
-                self._fx_rates,
+                market_data,
+                prices,
+                fx_rates,
             )
             dates = calculator.dates()
             parts = _in_account_currency(calculator, currency)
@@ -185,3 +199,27 @@ class AccountMetricsService:
             return ACCOUNT_FALLBACK_CURRENCY
         currency = self._currencies.find_by_id(base_currency_id)
         return currency.code if currency is not None else ACCOUNT_FALLBACK_CURRENCY
+
+
+def _prefetch(
+    prices: CachedPrices,
+    operations: Sequence[Operation],
+    start: datetime,
+    end: datetime,
+) -> None:
+    """The closes and the latest quote of every traded asset, in one query each,
+    over the window the calculators read (`closes_window`)."""
+    traded = {
+        asset.id: asset
+        for asset in (
+            asset_of(operation)
+            for operation in operations
+            if operation.operation_type
+            in (OperationType.BUY, OperationType.SELL, OperationType.SPLIT)
+        )
+    }
+    if not traded:
+        return
+    first, last = closes_window(start.date(), end.date())
+    prices.prefetch(list(traded), from_date=first, to_date=last)
+    prices.prefetch_quotes(list(traded.values()))

@@ -2,7 +2,7 @@
 core the refresh uses. `Asset.current_price` is a cache of the latest effective
 close, kept in step in the same transaction as every history write (ADR-0015)."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -17,6 +17,7 @@ from app.modules.assets.constants import (
 from app.modules.assets.domain import best_per_day, is_stale, pick_effective, storable
 from app.modules.assets.exceptions import (
     AssetArchivedError,
+    AssetNotFoundError,
     FutureDateError,
     InvalidDateRangeError,
     PriceCurrencyMismatchError,
@@ -138,17 +139,66 @@ class PriceService:
             rows = self._prices.list_for_asset(
                 asset.id, up_to=to_date, from_date=from_date, source=source
             )
-            winners = best_per_day(
-                rows,
-                day_of=_day,
-                source_of=_source,
-                known_providers=KNOWN_PROVIDER_SOURCES,
-            )
-            items = [
-                self._item(day, winner, day) for day, winner in sorted(winners.items())
-            ]
-            return PriceSeries(asset.id, asset.currency_id, items)
+            return self._plain_series(asset, rows)
 
+        end = self._forward_end(from_date, to_date)
+        assert from_date is not None
+        rows = self._prices.list_for_assets(
+            [asset.id],
+            from_date=from_date,
+            up_to=end,
+            source=source,
+            carry_before_from=True,
+        )
+        return self._forward_series(asset, rows, from_date, end)
+
+    def series_many(
+        self,
+        asset_ids: Sequence[int],
+        *,
+        from_date: date,
+        to_date: date | None = None,
+        source: str | None = None,
+        fill: Literal["none", "forward"] = "none",
+    ) -> dict[int, PriceSeries]:
+        """`series` of several assets from two queries (the assets, then their
+        closes); the result of each equals the one `series` returns.
+
+        Raises AssetNotFoundError, InvalidDateRangeError.
+        """
+        ids = list(dict.fromkeys(asset_ids))
+        if not ids:
+            return {}
+        assets = {asset.id: asset for asset in self._assets.list_by_ids(ids)}
+        if any(asset_id not in assets for asset_id in ids):
+            raise AssetNotFoundError
+        if to_date is not None and from_date > to_date:
+            raise InvalidDateRangeError
+        end = self._forward_end(from_date, to_date) if fill == "forward" else to_date
+        rows = self._prices.list_for_assets(
+            ids,
+            from_date=from_date,
+            up_to=end or self._today(),
+            source=source,
+            carry_before_from=fill == "forward",
+        )
+        by_asset: dict[int, list[AssetPrice]] = {asset_id: [] for asset_id in ids}
+        for row in rows:
+            by_asset[row.asset_id].append(row)
+        if fill == "forward":
+            assert end is not None
+            return {
+                asset_id: self._forward_series(
+                    assets[asset_id], by_asset[asset_id], from_date, end
+                )
+                for asset_id in ids
+            }
+        return {
+            asset_id: self._plain_series(assets[asset_id], by_asset[asset_id])
+            for asset_id in ids
+        }
+
+    def _forward_end(self, from_date: date | None, to_date: date | None) -> date:
         if from_date is None:
             raise InvalidDateRangeError("Forward fill needs a `from` date")
         end = to_date or self._today()
@@ -156,7 +206,23 @@ class PriceService:
             raise InvalidDateRangeError(
                 f"Forward fill covers at most {MAX_SERIES_DAYS} days"
             )
-        rows = self._prices.list_for_asset(asset.id, up_to=end, source=source)
+        return end
+
+    def _plain_series(self, asset: Asset, rows: list[AssetPrice]) -> PriceSeries:
+        winners = best_per_day(
+            rows,
+            day_of=_day,
+            source_of=_source,
+            known_providers=KNOWN_PROVIDER_SOURCES,
+        )
+        items = [
+            self._item(day, winner, day) for day, winner in sorted(winners.items())
+        ]
+        return PriceSeries(asset.id, asset.currency_id, items)
+
+    def _forward_series(
+        self, asset: Asset, rows: list[AssetPrice], from_date: date, end: date
+    ) -> PriceSeries:
         winners = best_per_day(
             rows, day_of=_day, source_of=_source, known_providers=KNOWN_PROVIDER_SOURCES
         )

@@ -13,13 +13,13 @@ from app.modules.assets.constants import BENCHMARK_KEYS, INDEX_ASSET_TYPE
 from app.modules.assets.exceptions import RateMissingError
 from app.modules.assets.models.assets import Asset
 from app.modules.assets.services.assets import AssetService
-from app.modules.assets.services.prices import PriceService
 from app.modules.portfolios.exceptions import (
     PriceDataMissingError,
 )
 from app.modules.portfolios.exceptions import (
     RateMissingError as PortfolioRateMissingError,
 )
+from app.modules.portfolios.services.market_reads import PriceReads
 from app.modules.portfolios.services.series import (
     LOOKBACK_DAYS,
     Vector,
@@ -51,7 +51,7 @@ def benchmark_vectors(
     raw_request: str | None,
     *,
     assets: AssetService,
-    prices: PriceService,
+    prices: PriceReads,
     start: date,
     end: date,
     length: int,
@@ -85,7 +85,7 @@ def benchmark_vectors(
 def _benchmark(
     ticker: str,
     assets: AssetService,
-    prices: PriceService,
+    prices: PriceReads,
     window: tuple[date, date, int],
     rate_vector: Callable[[str], Vector],
     backfill: Backfill | None,

@@ -1,7 +1,7 @@
 ---
 id: be-assets-module
 status: current
-last_reviewed: 2026-11-29
+last_reviewed: 2026-12-01
 type: mixed
 scope: backend/assets
 applies_to:
@@ -100,7 +100,7 @@ Wzorem waterworks (`core/audit.py` jako port, `infrastructure/storage/` jako ada
 | `AssetClassService` | `list_asset_classes`, `get_by_id`, `find_by_id`, `create`, `update`, `delete`; rdzeń bez commitu: `get_or_create_by_name` |
 | `CurrencyService` | `list_currencies`, `get_by_id`, `find_by_id`, `create`, `update`, `delete`; rdzeń bez commitu: `get_or_create_by_code` |
 | `AssetService` | `list_assets`, `list_responses`, `get_by_id`, `get_detail`, `find_by_id`, `find_by_ticker`, `list_by_ids`, `accept_for_refresh`, `search_local_and_provider` (read model), `to_response`, `to_detail`, `create`, `update`, `delete`, `archive`, `unarchive`, `create_from_provider`; rdzeń bez commitu: `get_or_create_by_ticker(ticker, *, asset_class_name, fallback_currency_id)` |
-| `PriceService` | `find_close(asset_id, as_of)`, `latest_quotes`, `series`, `set_manual_price`, `delete_manual_price`; rdzenie bez commitu: `record_closes`, `record_manual_price_today`, `sync_current_price` |
+| `PriceService` | `find_close(asset_id, as_of)`, `latest_quotes`, `series`, `series_many` (serie wielu aktywów dwoma zapytaniami; `series` z `fill="forward"` czyta od ostatniego dnia nie późniejszego niż `from_date`, nie całą historię), `set_manual_price`, `delete_manual_price`; rdzenie bez commitu: `record_closes`, `record_manual_price_today`, `sync_current_price` |
 | `FxRateService` | `get_rate`, `history`, `set_manual_rate`; rdzenie bez commitu: `record_rate`, `record_manual_rate_to_base`, `sync_cached_rate` |
 | `MarketDataService` | `search`, `get_quote`, `current_price`, `close_history`, `fx_history`, `current_fx_rate`, `refresh_asset_prices`, `backfill_closes`, `backfill_fx_history`, `refresh_currency_rates`, `data_status` |
 

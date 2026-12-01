@@ -5,7 +5,7 @@ The market-data provider is replaced in `wiring.py`, so no test reaches the
 network; background tasks that would open their own session are stubbed.
 """
 
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
@@ -17,7 +17,11 @@ from app.conftest import CurrencyCodes, IntegrationData
 from app.core.utils import utc_today
 from app.modules.assets import entrypoints
 from app.modules.assets import wiring as assets_wiring
-from app.modules.assets.models import Asset, AssetPrice, Currency, FxRate
+from app.modules.assets.constants import KNOWN_PROVIDER_SOURCES
+from app.modules.assets.domain import best_per_day
+from app.modules.assets.models import Asset, AssetClass, AssetPrice, Currency, FxRate
+from app.modules.assets.repositories.prices import PriceRepository
+from app.modules.assets.services.prices import PriceSeries
 from app.modules.assets.tests.fakes import FakeMarketDataProvider, make_quote
 
 TODAY = utc_today()
@@ -615,3 +619,145 @@ def test_a_provider_refresh_writes_history_and_keeps_the_cache_in_step(
         f"/assets/currencies/{created['id']}", headers=auth_headers
     ).json()
     assert cached["exchange_rate"] == 0.5
+
+
+def _reference_forward(
+    session: Session, asset_id: int, start: date, end: date, source: str | None
+) -> list[tuple[date, date, Decimal, str]]:
+    """The forward-filled series from the asset's whole history, day by day."""
+    rows = PriceRepository(session).list_for_asset(asset_id, up_to=end, source=source)
+    winners = best_per_day(
+        rows,
+        day_of=lambda row: row.price_date,
+        source_of=lambda row: row.source,
+        known_providers=KNOWN_PROVIDER_SOURCES,
+    )
+    carried = None
+    for day in sorted(winners):
+        if day <= start:
+            carried = winners[day]
+    items = []
+    day = start
+    while day <= end:
+        carried = winners.get(day, carried)
+        if carried is not None:
+            items.append((day, carried.price_date, carried.close, carried.source))
+        day += timedelta(days=1)
+    return items
+
+
+def _flat(series: PriceSeries) -> list[tuple[date, date, Decimal, str]]:
+    return [(i.day, i.price_date, i.close, i.source) for i in series.items]
+
+
+@pytest.mark.parametrize("source", [None, "yahoo"])
+def test_forward_series_matches_the_series_built_from_the_whole_history(
+    integration_session: Session,
+    integration_data: IntegrationData,
+    seeded_currency: Currency,
+    source: str | None,
+) -> None:
+    asset_class = integration_session.scalar(select(AssetClass).order_by(AssetClass.id))
+    assert asset_class is not None
+    assets = []
+    for suffix in ("old", "inside", "none"):
+        asset = Asset(
+            ticker=integration_data.value(suffix)[:20].upper(),
+            name=suffix,
+            asset_class_id=asset_class.id,
+            currency_id=seeded_currency.id,
+            current_price=Decimal("1"),
+            exchange="",
+            sector="",
+        )
+        integration_session.add(asset)
+        assets.append(asset)
+    integration_session.flush()
+    old, inside, empty = assets
+    start = TODAY - timedelta(days=40)
+    prices = PriceRepository(integration_session)
+
+    def put(asset: Asset, day: date, close: str, src: str) -> None:
+        prices.upsert(
+            asset_id=asset.id,
+            price_date=day,
+            close=Decimal(close),
+            currency_id=asset.currency_id,
+            source=src,
+            is_synthetic=False,
+        )
+
+    # History older than the range, a long gap, two sources on one day.
+    put(old, start - timedelta(days=900), "1", "yahoo")
+    put(old, start - timedelta(days=300), "2", "yahoo")
+    put(old, start - timedelta(days=200), "3", "manual")
+    put(old, start + timedelta(days=5), "4", "yahoo")
+    put(old, start + timedelta(days=5), "5", "manual")
+    put(old, start, "6", "yahoo")
+    put(inside, start + timedelta(days=3), "7", "yahoo")
+    put(inside, TODAY, "8", "yahoo")
+
+    service = assets_wiring.build_price_service(integration_session)
+
+    for asset in (old, inside, empty):
+        single = service.series(
+            asset.id, from_date=start, to_date=TODAY, source=source, fill="forward"
+        )
+        assert _flat(single) == _reference_forward(
+            integration_session, asset.id, start, TODAY, source
+        )
+    many = service.series_many(
+        [old.id, inside.id, empty.id],
+        from_date=start,
+        to_date=TODAY,
+        source=source,
+        fill="forward",
+    )
+    assert set(many) == {old.id, inside.id, empty.id}
+    for asset in (old, inside, empty):
+        assert _flat(many[asset.id]) == _reference_forward(
+            integration_session, asset.id, start, TODAY, source
+        )
+    assert many[empty.id].items == []
+
+
+def test_series_many_without_fill_matches_the_series_of_each_asset(
+    integration_session: Session,
+    integration_data: IntegrationData,
+    seeded_currency: Currency,
+) -> None:
+    asset_class = integration_session.scalar(select(AssetClass).order_by(AssetClass.id))
+    assert asset_class is not None
+    ids = []
+    prices = PriceRepository(integration_session)
+    for index in range(3):
+        asset = Asset(
+            ticker=integration_data.value(f"n{index}")[:20].upper(),
+            name="n",
+            asset_class_id=asset_class.id,
+            currency_id=seeded_currency.id,
+            current_price=Decimal("1"),
+            exchange="",
+            sector="",
+        )
+        integration_session.add(asset)
+        integration_session.flush()
+        ids.append(asset.id)
+        for offset in range(index + 1):
+            prices.upsert(
+                asset_id=asset.id,
+                price_date=TODAY - timedelta(days=offset * 2),
+                close=Decimal(10 + offset),
+                currency_id=asset.currency_id,
+                source="yahoo",
+                is_synthetic=False,
+            )
+    service = assets_wiring.build_price_service(integration_session)
+    start = TODAY - timedelta(days=10)
+
+    many = service.series_many(ids, from_date=start, to_date=TODAY)
+
+    for asset_id in ids:
+        assert many[asset_id] == service.series(
+            asset_id, from_date=start, to_date=TODAY
+        )

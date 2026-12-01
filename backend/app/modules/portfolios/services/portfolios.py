@@ -102,15 +102,31 @@ class PortfolioService:
         realized = self._lots.realized_profit_by_portfolio(
             [portfolio.id for portfolio in portfolios]
         )
-        summaries = []
-        for portfolio in portfolios:
-            valuation = self._valuator.value(portfolio, portfolio.positions, fx_rates)
-            twr = self._snapshots.twr(portfolio, valuation.total_value)
-            fields = _summary_fields(
-                portfolio, valuation, twr, realized.get(portfolio.id, Decimal(0))
+        valuations = [
+            self._valuator.value(portfolio, portfolio.positions, fx_rates)
+            for portfolio in portfolios
+        ]
+        returns = (
+            self._snapshots.twr_many(
+                [
+                    (portfolio, valuation.total_value)
+                    for portfolio, valuation in zip(portfolios, valuations, strict=True)
+                ]
             )
-            summaries.append(PortfolioSummaryResponse(**fields))
-        return summaries
+            if portfolios
+            else {}
+        )
+        return [
+            PortfolioSummaryResponse(
+                **_summary_fields(
+                    portfolio,
+                    valuation,
+                    returns[portfolio.id],
+                    realized.get(portfolio.id, Decimal(0)),
+                )
+            )
+            for portfolio, valuation in zip(portfolios, valuations, strict=True)
+        ]
 
     def get_detail(self, portfolio_id: int, owner_id: int) -> PortfolioDetailResponse:
         """One valued portfolio with its valued positions (weights relative to

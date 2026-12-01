@@ -178,7 +178,7 @@ def test_forward_fill_carries_the_last_close_over_missing_days(
 ) -> None:
     asset_repo.get_by_id.return_value = _asset()
     # Observed before the range and again on the 3rd; nothing on the 2nd and 4th.
-    price_repo.list_for_asset.return_value = [
+    price_repo.list_for_assets.return_value = [
         _row(date(2026, 8, 20), close="9"),
         _row(date(2026, 9, 3), close="10"),
     ]
@@ -196,13 +196,20 @@ def test_forward_fill_carries_the_last_close_over_missing_days(
     # 12 days carried on the 1st: past the 7-day freshness limit.
     assert series.items[0].stale is True
     assert series.items[2].stale is False
+    price_repo.list_for_assets.assert_called_once_with(
+        [1],
+        from_date=date(2026, 9, 1),
+        up_to=date(2026, 9, 4),
+        source=None,
+        carry_before_from=True,
+    )
 
 
 def test_forward_fill_skips_days_before_the_first_observation(
     service: PriceService, price_repo: MagicMock, asset_repo: MagicMock
 ) -> None:
     asset_repo.get_by_id.return_value = _asset()
-    price_repo.list_for_asset.return_value = [_row(date(2026, 9, 3), close="10")]
+    price_repo.list_for_assets.return_value = [_row(date(2026, 9, 3), close="10")]
 
     series = service.series(
         1, from_date=date(2026, 9, 1), to_date=date(2026, 9, 4), fill="forward"
@@ -215,11 +222,91 @@ def test_forward_fill_ends_today_when_no_end_is_given(
     service: PriceService, price_repo: MagicMock, asset_repo: MagicMock
 ) -> None:
     asset_repo.get_by_id.return_value = _asset()
-    price_repo.list_for_asset.return_value = [_row(date(2026, 10, 1))]
+    price_repo.list_for_assets.return_value = [_row(date(2026, 10, 1))]
 
     series = service.series(1, from_date=date(2026, 10, 1), fill="forward")
 
     assert series.items[-1].day == TODAY
+
+
+def test_series_many_builds_one_series_per_asset_from_one_read(
+    service: PriceService, price_repo: MagicMock, asset_repo: MagicMock
+) -> None:
+    asset_repo.list_by_ids.return_value = [
+        _asset(id=1),
+        _asset(id=2, currency_id=6),
+    ]
+    price_repo.list_for_assets.return_value = [
+        _row(date(2026, 8, 20), close="9"),
+        _row(date(2026, 9, 3), close="10", asset_id=2, currency_id=6),
+    ]
+
+    many = service.series_many(
+        [1, 2], from_date=date(2026, 9, 1), to_date=date(2026, 9, 3), fill="forward"
+    )
+
+    assert set(many) == {1, 2}
+    assert [(i.day, i.close) for i in many[1].items] == [
+        (date(2026, 9, 1), Decimal("9")),
+        (date(2026, 9, 2), Decimal("9")),
+        (date(2026, 9, 3), Decimal("9")),
+    ]
+    assert [i.day for i in many[2].items] == [date(2026, 9, 3)]
+    assert many[2].currency_id == 6
+    price_repo.list_for_assets.assert_called_once_with(
+        [1, 2],
+        from_date=date(2026, 9, 1),
+        up_to=date(2026, 9, 3),
+        source=None,
+        carry_before_from=True,
+    )
+
+
+def test_series_many_without_fill_reads_only_the_range(
+    service: PriceService, price_repo: MagicMock, asset_repo: MagicMock
+) -> None:
+    asset_repo.list_by_ids.return_value = [_asset(id=1)]
+    price_repo.list_for_assets.return_value = [_row(date(2026, 9, 3), close="10")]
+
+    many = service.series_many(
+        [1], from_date=date(2026, 9, 1), to_date=date(2026, 9, 4)
+    )
+
+    assert [i.day for i in many[1].items] == [date(2026, 9, 3)]
+    price_repo.list_for_assets.assert_called_once_with(
+        [1],
+        from_date=date(2026, 9, 1),
+        up_to=date(2026, 9, 4),
+        source=None,
+        carry_before_from=False,
+    )
+
+
+def test_series_many_of_no_assets_is_empty_without_a_query(
+    service: PriceService, price_repo: MagicMock, asset_repo: MagicMock
+) -> None:
+    assert service.series_many([], from_date=date(2026, 9, 1)) == {}
+    price_repo.list_for_assets.assert_not_called()
+
+
+def test_series_many_rejects_an_unknown_asset(
+    service: PriceService, price_repo: MagicMock, asset_repo: MagicMock
+) -> None:
+    asset_repo.list_by_ids.return_value = [_asset(id=1)]
+
+    with pytest.raises(AssetNotFoundError):
+        service.series_many([1, 2], from_date=date(2026, 9, 1))
+
+    price_repo.list_for_assets.assert_not_called()
+
+
+def test_series_many_rejects_a_reversed_range(
+    service: PriceService, asset_repo: MagicMock
+) -> None:
+    asset_repo.list_by_ids.return_value = [_asset(id=1)]
+
+    with pytest.raises(InvalidDateRangeError):
+        service.series_many([1], from_date=date(2026, 9, 5), to_date=date(2026, 9, 1))
 
 
 @pytest.mark.parametrize(

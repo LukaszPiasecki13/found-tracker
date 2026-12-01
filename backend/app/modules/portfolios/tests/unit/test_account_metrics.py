@@ -22,6 +22,7 @@ from app.modules.portfolios.services.account_metrics import (
     AccountMetricsService,
 )
 from app.modules.portfolios.services.metrics import MetricsService
+from app.modules.portfolios.services.series import closes_window
 from app.modules.portfolios.tests.unit import test_metrics_service as metrics_tests
 from app.modules.portfolios.tests.unit.test_metrics_service import (
     D,
@@ -224,3 +225,98 @@ def test_a_deposit_keeps_its_day_rate_and_the_rate_moves_the_profit(
     assert result["net_deposits_vector"] == [400.0] * 7
     assert result["portfolio_value_vector"] == [100.0 * (4 + n) for n in range(7)]
     assert result["profit_vector"] == [100.0 * (4 + n) - 400.0 for n in range(7)]
+
+
+def _three_portfolios_of_one_ticker() -> list[SimpleNamespace]:
+    operations = []
+    for portfolio_id in (1, 2, 3):
+        deposit = _op("deposit", datetime(2024, 12, 30, tzinfo=UTC), amount="1000")
+        buy = _op("buy", _at(2, 15), ticker="AAA", quantity="10", price="20")
+        deposit.portfolio_id = buy.portfolio_id = portfolio_id
+        operations += [deposit, buy]
+    return operations
+
+
+def test_account_vectors_read_each_ticker_once_across_portfolios(
+    prices: FakePrices,
+) -> None:
+    operations = _three_portfolios_of_one_ticker()
+    account, store = _account(operations, provider=prices, currencies={2: "PLN"})
+    store.stored["AAA"] = dict(prices.history["AAA"])
+
+    result = account.account_vectors(
+        1, _query('["portfolio_value_vector"]'), base_currency_id=2
+    ).root
+
+    # One batch for the ticker of all three portfolios, none read on its own.
+    assert store.series_many_reads == [[operations[1].asset.id]]
+    assert store.series_reads == []
+    single, single_store = _account(
+        operations[:2],
+        provider=FakePrices(history=prices.history, current=prices.current),
+        currencies={2: "PLN"},
+    )
+    single_store.stored["AAA"] = dict(prices.history["AAA"])
+    one = single.account_vectors(
+        1, _query('["portfolio_value_vector"]'), base_currency_id=2
+    ).root
+    _assert_close(
+        result["portfolio_value_vector"],
+        [3 * value for value in one["portfolio_value_vector"]],
+    )
+
+
+def test_a_history_missing_from_the_store_is_backfilled_once_for_all_portfolios(
+    prices: FakePrices,
+) -> None:
+    operations = _three_portfolios_of_one_ticker()
+    account, store = _account(operations, provider=prices, currencies={2: "PLN"})
+
+    account.account_vectors(1, _query('["portfolio_value_vector"]'), base_currency_id=2)
+
+    assert prices.calls.count(("history", "AAA")) == 1
+    # The read after the backfill is the only one that reaches the service alone.
+    assert store.series_reads == [operations[1].asset.id]
+
+
+def test_a_currency_pair_is_read_once_across_portfolios(prices: FakePrices) -> None:
+    operations = []
+    for portfolio_id in (1, 2):
+        deposit = _op(
+            "deposit", datetime(2024, 12, 30, tzinfo=UTC), amount="100", base="USD"
+        )
+        deposit.portfolio_id = portfolio_id
+        operations.append(deposit)
+    account, store = _account(operations, provider=prices)
+    store.stored_fx["USDPLN"] = _rate_history(date(2024, 12, 1), date(2025, 1, 7), "4")
+    prices.fx_current["USDPLN"] = D("4")
+
+    account.account_vectors(1, _query('["net_deposits_vector"]'), 2)
+
+    assert store.fx_history_reads.count("USDPLN") == 1
+
+
+def test_the_prefetched_window_is_the_one_the_calculator_reads(
+    prices: FakePrices,
+) -> None:
+    """After the prefetch no read of the closes goes to the service on its own."""
+    operations = _three_portfolios_of_one_ticker()
+    account, store = _account(operations, provider=prices, currencies={2: "PLN"})
+    store.stored["AAA"] = dict(prices.history["AAA"])
+
+    # A single-day range and one opening on a weekend (the 4th is a Saturday).
+    for start, end in (("2025-01-03", "2025-01-03"), ("2025-01-04", "2025-01-07")):
+        store.series_reads.clear()
+        account.account_vectors(1, _query(start=start, end=end), base_currency_id=2)
+        assert store.series_reads == []
+
+
+def test_closes_window_is_the_lookback_before_start_to_the_day_before_end() -> None:
+    assert closes_window(date(2025, 1, 10), date(2025, 1, 20)) == (
+        date(2025, 1, 3),
+        date(2025, 1, 19),
+    )
+    assert closes_window(date(2025, 1, 10), date(2025, 1, 10)) == (
+        date(2025, 1, 3),
+        date(2025, 1, 10),
+    )

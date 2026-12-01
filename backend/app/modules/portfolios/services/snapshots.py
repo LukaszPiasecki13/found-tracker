@@ -19,7 +19,7 @@ unreliable - a missing close, a provider failure - gives no return at all
 """
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -48,6 +48,7 @@ from app.modules.portfolios.models import Operation, Portfolio, PortfolioDaily
 from app.modules.portfolios.repositories.daily import DailyRepository
 from app.modules.portfolios.repositories.operations import OperationRepository
 from app.modules.portfolios.repositories.portfolios import PortfolioRepository
+from app.modules.portfolios.services.market_reads import CachedPrices, PriceReads
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +94,18 @@ class TwrResult:
 
 
 TWR_PENDING = TwrResult(pct=None, pending=True)
+
+
+@dataclass(frozen=True, slots=True)
+class _Reads:
+    """Where the return of one portfolio reads from: its latest stored row, the
+    last row it keeps while rebuilding (before `dirty_from`), and the closes. One
+    portfolio reads them from the database as it goes; a list has them loaded for
+    all portfolios at once."""
+
+    last_row: Callable[[Portfolio], PortfolioDaily | None]
+    kept_row: Callable[[Portfolio], PortfolioDaily | None]
+    prices: PriceReads
 
 
 class _HistoryMissingError(Exception):
@@ -154,6 +167,106 @@ class SnapshotService:
         history = self._operations.list_by_portfolio(portfolio.id)
         if not history:
             return None
+        return self._twr_from(portfolio, current_value, history, self._reads(), None)
+
+    def twr_many(
+        self, items: Sequence[tuple[Portfolio, Decimal | None]]
+    ) -> dict[int, TwrResult | None]:
+        """`twr` of several portfolios, keyed by portfolio id, with the data of all
+        of them loaded at once (their operations and assets, the latest quotes,
+        the stored rows and, for a day built here, the closes) instead of once per
+        portfolio. Each result equals `twr`'s. When the batch load fails the
+        session is rolled back and each portfolio is asked on its own, so one
+        failing statement does not take the whole list down.
+
+        The read caches live for this call only: nothing is kept that a later
+        `refresh` could have made stale."""
+        results: dict[int, TwrResult | None] = {}
+        wanted: list[tuple[Portfolio, Decimal]] = []
+        for portfolio, value in items:
+            if value is None:
+                results[portfolio.id] = None
+            else:
+                wanted.append((portfolio, value))
+        if not wanted:
+            return results
+        try:
+            with self._daily.recover_on_db_error():
+                history, quotes, reads = self._load_many([p for p, _ in wanted])
+        except SQLAlchemyError:
+            logger.info("Returns loaded one by one: batch load failed", exc_info=True)
+            for portfolio, value in wanted:
+                results[portfolio.id] = self.twr(portfolio, value)
+            return results
+        for portfolio, value in wanted:
+            operations = history[portfolio.id]
+            if not operations:
+                results[portfolio.id] = None
+                continue
+            own = {a.id: quotes[a.id] for a in _assets_of(operations) if a.id in quotes}
+            results[portfolio.id] = self._twr_from(
+                portfolio, value, operations, reads, own
+            )
+        return results
+
+    def _reads(self) -> _Reads:
+        """Reads straight from the database, as `twr` does for one portfolio."""
+        return _Reads(
+            last_row=lambda portfolio: self._daily.last_row(portfolio.id),
+            kept_row=lambda portfolio: self._daily.last_row(
+                portfolio.id, before=portfolio.dirty_from
+            ),
+            prices=self._prices,
+        )
+
+    def _load_many(
+        self, portfolios: list[Portfolio]
+    ) -> tuple[dict[int, list[Operation]], dict[int, PriceQuote], _Reads]:
+        """The histories, the quotes, the stored rows and the closes `_index_today`
+        reads, of all `portfolios`, in a fixed number of queries."""
+        ids = [portfolio.id for portfolio in portfolios]
+        history = self._operations.list_by_portfolios(ids)
+        assets = {a.id: a for ops in history.values() for a in _assets_of(ops)}
+        quotes = self._prices.latest_quotes(list(assets.values())) if assets else {}
+        latest = self._daily.last_rows(ids)
+        dirty = {p.id: p.dirty_from for p in portfolios if p.dirty_from is not None}
+        kept_dirty = self._daily.last_rows(list(dirty), before=dirty) if dirty else {}
+        prices = CachedPrices(self._prices, today=self._today)
+        today = self._today()
+        needs_today: dict[int, Asset] = {}
+        for portfolio in portfolios:
+            own = _assets_of(history[portfolio.id])
+            priceless = any(a.id not in quotes for a in own)
+            if priceless or _foreign(portfolio, own):
+                needs_today.update({a.id: a for a in own})
+        if needs_today:
+            prices.prefetch(
+                list(needs_today),
+                from_date=today - _LOOKBACK,
+                to_date=today,
+                fill="forward",
+            )
+        reads = _Reads(
+            last_row=lambda portfolio: latest.get(portfolio.id),
+            kept_row=lambda portfolio: (
+                kept_dirty.get(portfolio.id)
+                if portfolio.dirty_from is not None
+                else latest.get(portfolio.id)
+            ),
+            prices=prices,
+        )
+        return history, quotes, reads
+
+    def _twr_from(
+        self,
+        portfolio: Portfolio,
+        current_value: Decimal,
+        history: list[Operation],
+        reads: _Reads,
+        quotes: dict[int, PriceQuote] | None,
+    ) -> TwrResult | None:
+        """The return of one portfolio from its loaded `history`; `quotes` (of its
+        assets) are read here when not given."""
         assets = _assets_of(history)
         foreign = _foreign(portfolio, assets)
         dated = _dated(history)
@@ -164,13 +277,16 @@ class SnapshotService:
             # session is rolled back first, or every later query of the request
             # would fail on the aborted transaction too.
             with self._daily.recover_on_db_error():
-                quotes = self._prices.latest_quotes(assets)
+                if quotes is None:
+                    quotes = self._prices.latest_quotes(assets)
                 previous = self._previous_row(
-                    portfolio, dated, assets, foreign, quotes, today - _ONE_DAY
+                    portfolio, dated, assets, foreign, quotes, today - _ONE_DAY, reads
                 )
                 priceless = {asset.id for asset in assets} - set(quotes)
                 if priceless or foreign:
-                    index = self._index_today(dated, assets, foreign, previous, today)
+                    index = self._index_today(
+                        dated, assets, foreign, previous, today, reads.prices
+                    )
                 else:
                     flow = sum(
                         (external_flow(d.operation) for d in dated if d.day >= today),
@@ -240,26 +356,27 @@ class SnapshotService:
         foreign: set[int],
         quotes: dict[int, PriceQuote],
         yesterday: date,
+        reads: _Reads,
     ) -> DailyRow | None:
         """The row of yesterday (or of the last day before it): the stored one when
         the rows are current, else built in memory on top of the last row still
         valid - what `refresh` would store, without storing it. Raises
         _HistoryMissingError, PortfolioDomainError."""
         first_day = dated[0].day
-        if self._is_current(portfolio, first_day, yesterday):
-            stored = self._daily.last_row(portfolio.id)
+        if self._is_current(portfolio, first_day, yesterday, reads.last_row):
+            stored = reads.last_row(portfolio)
             return _row(stored) if stored is not None else None
-        kept = self._daily.last_row(portfolio.id, before=portfolio.dirty_from)
+        kept = reads.kept_row(portfolio)
         previous = _row(kept) if kept is not None else None
         start = kept.day + _ONE_DAY if kept is not None else first_day
         if start > yesterday:
             return previous
         waiting_is_pointless = _UNFILLABLE.get(portfolio.id) == self._today()
         if not waiting_is_pointless and self._history_missing(
-            dated, assets, quotes, start, yesterday
+            dated, assets, quotes, start, yesterday, reads.prices
         ):
             raise _HistoryMissingError
-        rows = self._build(dated, assets, foreign, start, yesterday, kept)
+        rows = self._build(dated, assets, foreign, start, yesterday, kept, reads.prices)
         return rows[-1] if rows else previous
 
     def _history_missing(
@@ -269,6 +386,7 @@ class SnapshotService:
         quotes: dict[int, PriceQuote],
         start: date,
         end: date,
+        prices: PriceReads,
     ) -> bool:
         """Whether an asset priced by the provider has no close within `_LOOKBACK`
         before the first day of `start..end` it is traded by: only the background
@@ -292,7 +410,7 @@ class SnapshotService:
             needed = max(start, first_trade[asset.id])
             if needed > end:
                 continue
-            close = self._prices.find_close(asset.id, needed)
+            close = prices.find_close(asset.id, needed)
             if close is None or needed - close.price_date > _LOOKBACK:
                 return True
         return False
@@ -304,10 +422,11 @@ class SnapshotService:
         foreign: set[int],
         previous: DailyRow | None,
         today: date,
+        prices: PriceReads,
     ) -> Decimal:
         """The cumulative index at the end of today, built (not stored) like the
         stored days: today's row on top of yesterday's."""
-        closes = self._closes(assets, today, today)
+        closes = self._closes(assets, today, today, prices)
         rows = self._builder.build(
             dated, closes, start=today, end=today, previous=previous, foreign=foreign
         )
@@ -318,7 +437,11 @@ class SnapshotService:
     # --- Rebuild ---
 
     def _is_current(
-        self, portfolio: Portfolio, first_day: date, yesterday: date
+        self,
+        portfolio: Portfolio,
+        first_day: date,
+        yesterday: date,
+        last_row: Callable[[Portfolio], PortfolioDaily | None] | None = None,
     ) -> bool:
         """Whether the stored rows already reach yesterday and none is stale (a
         portfolio whose first day is today has nothing to store yet)."""
@@ -326,7 +449,11 @@ class SnapshotService:
             return False
         if first_day > yesterday:
             return True
-        last = self._daily.last_row(portfolio.id)
+        last = (
+            last_row(portfolio)
+            if last_row is not None
+            else self._daily.last_row(portfolio.id)
+        )
         return last is not None and last.day >= yesterday
 
     def _rebuild(
@@ -392,13 +519,14 @@ class SnapshotService:
         start: date,
         end: date,
         kept: PortfolioDaily | None,
+        prices: PriceReads | None = None,
     ) -> list[DailyRow]:
         """Rows for `start..end`, in windows the price series can serve."""
         rows: list[DailyRow] = []
         previous = _row(kept) if kept is not None else None
         while start <= end:
             window_end = min(end, start + timedelta(days=_WINDOW_DAYS))
-            closes = self._closes(assets, start, window_end)
+            closes = self._closes(assets, start, window_end, prices)
             built = self._builder.build(
                 dated,
                 closes,
@@ -412,12 +540,19 @@ class SnapshotService:
             start = window_end + _ONE_DAY
         return rows
 
-    def _closes(self, assets: list[Asset], start: date, end: date) -> Closes:
+    def _closes(
+        self,
+        assets: list[Asset],
+        start: date,
+        end: date,
+        prices: PriceReads | None = None,
+    ) -> Closes:
         """Each asset's closes for `start..end`, carried forward over days without
         one (a series starts `_LOOKBACK` earlier so the first day has a close)."""
+        source = prices or self._prices
         closes: dict[int, dict[date, Decimal]] = {}
         for asset in assets:
-            series = self._prices.series(
+            series = source.series(
                 asset.id, from_date=start - _LOOKBACK, to_date=end, fill="forward"
             )
             closes[asset.id] = {item.day: item.close for item in series.items}
