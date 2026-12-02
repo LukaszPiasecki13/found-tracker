@@ -3,7 +3,6 @@ import { ThemeProvider } from '@mui/material/styles';
 import CssBaseline from '@mui/material/CssBaseline';
 import { theme } from './lib/theme';
 import { AuthProvider } from './contexts/AuthContext';
-import BackendWakeupPopup from './components/BackendWakeupPopup';
 import AppRoutes from './AppRoutes';
 
 function App() {
@@ -11,7 +10,6 @@ function App() {
     <BrowserRouter>
       <ThemeProvider theme={theme}>
         <CssBaseline />
-        <BackendWakeupPopup />
         <AuthProvider>
           <AppRoutes />
         </AuthProvider>
