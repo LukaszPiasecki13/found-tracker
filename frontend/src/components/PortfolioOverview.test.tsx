@@ -14,6 +14,13 @@ describe('PortfolioOverview', () => {
     expect(screen.getByText('(przybliżenie TWR)')).toBeInTheDocument();
   });
 
+  it('formats the amounts in the given currency', () => {
+    render(<PortfolioOverview {...props} currencyCode="USD" />);
+    expect(text()).toContain('1000 USD');
+    expect(text()).toContain('100 USD');
+    expect(text()).not.toContain('zł');
+  });
+
   it('shows a dash instead of a made-up 0% when there is no return', () => {
     render(<PortfolioOverview {...props} returnPct={null} />);
     expect(text()).not.toContain('0,00%');

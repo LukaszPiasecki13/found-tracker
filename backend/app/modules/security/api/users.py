@@ -9,9 +9,16 @@ from fastapi import APIRouter, Depends, Request
 from app.core.rate_limit import limiter
 from app.modules.core_data.dependencies import get_user_service
 from app.modules.core_data.models.user import User
-from app.modules.core_data.schemas.users import UserCreateRequest, UserResponse
+from app.modules.core_data.schemas.users import (
+    UserCreateRequest,
+    UserResponse,
+    UserUpdateRequest,
+)
 from app.modules.core_data.services.users import UserService
-from app.modules.security.constants import REGISTER_RATE_LIMIT
+from app.modules.security.constants import (
+    ACCOUNT_UPDATE_RATE_LIMIT,
+    REGISTER_RATE_LIMIT,
+)
 from app.modules.security.dependencies import (
     get_current_user,
     require_registration_enabled,
@@ -45,3 +52,14 @@ def register(
 @router.get("/users/me/", response_model=UserResponse)
 def current_user(user: User = Depends(get_current_user)):
     return user
+
+
+@router.patch("/me", response_model=UserResponse)
+@limiter.limit(ACCOUNT_UPDATE_RATE_LIMIT)
+def update_current_user(
+    request: Request,
+    data: UserUpdateRequest,
+    user: User = Depends(get_current_user),
+    service: UserService = Depends(get_user_service),
+):
+    return service.update_base_currency(user.id, data.base_currency_id)

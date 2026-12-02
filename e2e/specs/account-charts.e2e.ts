@@ -4,8 +4,10 @@ import { type Api, daysAgo, expect, test, uniqueName } from './fixtures';
 // Account-level charts: `/charts`, first tab, view "Całe konto", `GET /portfolios/account-vectors` and
 // `GET /portfolios/currency-split`.
 //
-// The account currency is the owner's `base_currency` (DEC-08), and no endpoint sets it, so a
-// fresh e2e user always gets the fallback: PLN. Stub FX: USD->PLN 4, EUR->PLN 4.4. Stub prices:
+// The account currency is the owner's `base_currency_id`, which the user sets in
+// Settings > My account (`PATCH /auth/me`); a fresh e2e user has none and gets the
+// fallback: PLN. Changing it is covered in `aggregate-portfolio.e2e.ts`.
+// Stub FX: USD->PLN 4, EUR->PLN 4.4. Stub prices:
 // `base * (1 + 0.0005 * days since 2024-01-01)`, no close on weekends (see
 // `backend/e2e/stub_market_data.py`); the expected numbers below are computed from that model.
 

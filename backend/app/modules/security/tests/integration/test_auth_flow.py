@@ -1,6 +1,7 @@
 from fastapi.testclient import TestClient
 
 from app.conftest import IntegrationData
+from app.modules.assets.models import Currency
 
 
 def test_auth_tokens_and_current_user_round_trip(
@@ -122,3 +123,62 @@ def test_register_rejects_password_longer_than_bcrypt_limit(
 
     assert response.status_code == 422
     assert response.json()["code"] == "PASSWORD_TOO_LONG"
+
+
+def _register_and_login(
+    client: TestClient, integration_data: IntegrationData, name: str
+) -> dict[str, str]:
+    email = f"{integration_data.value(name)}@example.com"
+    payload = {"email": email, "password": "StrongPass123"}
+    assert client.post("/auth/register", json=payload).status_code == 201
+    login = client.post("/auth/login", json=payload)
+    assert login.status_code == 200
+    return {"Authorization": f"Bearer {login.json()['access']}"}
+
+
+def test_patch_me_currency_roundtrip_with_foreign_key(
+    integration_client: TestClient,
+    integration_data: IntegrationData,
+    seeded_currency: Currency,
+) -> None:
+    headers = _register_and_login(integration_client, integration_data, "ccy")
+
+    updated = integration_client.patch(
+        "/auth/me", json={"base_currency_id": seeded_currency.id}, headers=headers
+    )
+    read_back = integration_client.get("/auth/me", headers=headers)
+    unknown = integration_client.patch(
+        "/auth/me", json={"base_currency_id": 2**62}, headers=headers
+    )
+    too_large = integration_client.patch(
+        "/auth/me", json={"base_currency_id": 2**63}, headers=headers
+    )
+    after_failure = integration_client.get("/auth/me", headers=headers)
+
+    assert updated.status_code == 200
+    assert read_back.json()["base_currency_id"] == seeded_currency.id
+    assert unknown.status_code == 400
+    assert unknown.json()["code"] == "CURRENCY_NOT_FOUND"
+    assert too_large.status_code == 422
+    assert after_failure.json()["base_currency_id"] == seeded_currency.id
+
+
+def test_patch_me_is_isolated_between_users(
+    integration_client: TestClient,
+    integration_data: IntegrationData,
+    seeded_currency: Currency,
+) -> None:
+    first = _register_and_login(integration_client, integration_data, "first")
+    second = _register_and_login(integration_client, integration_data, "second")
+
+    integration_client.patch(
+        "/auth/me", json={"base_currency_id": seeded_currency.id}, headers=first
+    )
+
+    assert integration_client.get("/auth/me", headers=first).json()[
+        "base_currency_id"
+    ] == (seeded_currency.id)
+    assert (
+        integration_client.get("/auth/me", headers=second).json()["base_currency_id"]
+        is None
+    )

@@ -33,3 +33,9 @@ class UserRepository(SQLRepository):
         self.session.add(user)
         self.flush()
         return user
+
+    def set_base_currency(self, user: User, base_currency_id: int) -> User:
+        """Set the account currency; the foreign key rejects an unknown id at flush."""
+        user.base_currency_id = base_currency_id
+        self.flush()
+        return user

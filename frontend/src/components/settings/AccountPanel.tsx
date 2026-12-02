@@ -1,8 +1,14 @@
-import { Box, Chip, Divider, Typography } from '@mui/material';
+import { Box, Chip, Divider, MenuItem, TextField, Typography } from '@mui/material';
 import { useAuth } from '../../contexts/AuthContext';
+import { useAccountCurrency, useUpdateAccountCurrency } from '../../hooks/useAccountCurrency';
+import { useCurrencies } from '../../hooks/usePockets';
 
 export default function AccountPanel() {
   const { user } = useAuth();
+  const { data: currencies = [] } = useCurrencies();
+  const accountCurrency = useAccountCurrency();
+  const updateCurrency = useUpdateAccountCurrency();
+  const selected = currencies.find((currency) => currency.code === accountCurrency);
 
   return (
     <Box>
@@ -42,6 +48,25 @@ export default function AccountPanel() {
                 variant="outlined"
               />
             </Box>
+            <Typography variant="body2" color="text.secondary">
+              Waluta konta
+            </Typography>
+            <TextField
+              select
+              size="small"
+              label="Waluta konta"
+              value={selected?.id ?? ''}
+              disabled={updateCurrency.isPending || currencies.length === 0}
+              onChange={(event) => updateCurrency.mutate(Number(event.target.value))}
+              helperText="W tej walucie pokazujemy widok „Wszystkie portfele”, wykresy całego konta i Dashboard."
+              sx={{ maxWidth: 360 }}
+            >
+              {currencies.map((currency) => (
+                <MenuItem key={currency.id} value={currency.id}>
+                  {currency.code}
+                </MenuItem>
+              ))}
+            </TextField>
           </Box>
         ) : (
           <Typography variant="body2" color="text.secondary">

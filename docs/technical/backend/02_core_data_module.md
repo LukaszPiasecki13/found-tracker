@@ -1,7 +1,7 @@
 ---
 id: be-core-data-module
 status: current
-last_reviewed: 2026-11-28
+last_reviewed: 2026-12-02
 type: mixed
 scope: backend/core_data
 applies_to:
@@ -18,20 +18,20 @@ Architektura ogólna: [`01_backend-architecture.md`](./01_backend-architecture.m
 
 | Tabela | Encja | Pola |
 |---|---|---|
-| `users` | `User` | `id`, `email` (unikalny, max 254), `password_hash`, `is_active` |
+| `users` | `User` | `id`, `email` (unikalny, max 254), `password_hash`, `is_active`, `base_currency_id?` (waluta konta, klucz obcy do `assets_currency`; brak = PLN) |
 
 E-mail jest normalizowany (`strip().lower()`) przed zapisem i wyszukiwaniem. Hasło nigdy nie jest zwracane — schemat odpowiedzi `UserRead` nie zawiera `password_hash`.
 
 ## 2. Endpointy
 
-Moduł nie ma własnego `api/`. Endpointy konta (`POST /auth/register`, `GET /auth/me`) leżą w [`security`](./03_security_module.md#1-endpointy) i wołają `UserService` tego modułu — tak `core_data` nie zależy od `security` (brak cyklu modułów).
+Moduł nie ma własnego `api/`. Endpointy konta (`POST /auth/register`, `GET /auth/me`, `PATCH /auth/me`) leżą w [`security`](./03_security_module.md#1-endpointy) i wołają `UserService` tego modułu — tak `core_data` nie zależy od `security` (brak cyklu modułów).
 
 ## 3. Reguły biznesowe
 
 - E-mail unikalny (konflikt → `ConflictError`, HTTP 409, `code=EMAIL_ALREADY_REGISTERED`); porównanie po normalizacji (`strip().lower()`), sprawdzenie i zapis w jednym `transaction()`; wyścig dwóch rejestracji tego samego e-maila (unikalny indeks) daje ten sam 409, nie 500.
 - Hasło hashuje `core/passwords.py` (`hash_password`, `validate_password_length`), współdzielone z `security`; `core_data` nie importuje `security`.
-- Serwis wystawia dla innych modułów: `find_by_id`, `find_by_email` (zwracają `None`), `register`. Repozytorium: `find_by_id`, `get_by_id` (`USER_NOT_FOUND`), `find_by_email`, `create` (tylko `add` + `flush`).
-- Schemat żądania `UserCreateRequest` ma `extra="forbid"`; odpowiedź `UserResponse` nie zawiera `password_hash`.
+- Serwis wystawia dla innych modułów: `find_by_id`, `find_by_email` (zwracają `None`), `register`, `update_base_currency(user_id, base_currency_id)` — zapis waluty konta w `transaction()`; moduł nie zna `assets`, więc nieistniejącą walutę odrzuca klucz obcy (`IntegrityError` → 400 `CURRENCY_NOT_FOUND`, [ADR-0026](../adr/0026-agregacja-pozycji-konta-i-waluta-konta.md)). Repozytorium: `find_by_id`, `get_by_id` (`USER_NOT_FOUND`), `find_by_email`, `create` (tylko `add` + `flush`), `set_base_currency` (przypisanie + `flush`).
+- Schematy żądań `UserCreateRequest` i `UserUpdateRequest` (`base_currency_id`: ścisły int `1…2**63-1`) mają `extra="forbid"`; odpowiedź `UserResponse` zawiera `base_currency_id` i nie zawiera `password_hash`.
 
 ## 4. Struktura
 

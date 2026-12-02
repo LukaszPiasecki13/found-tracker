@@ -2,7 +2,7 @@
 
 from sqlalchemy.exc import IntegrityError
 
-from app.core.errors import ConflictError
+from app.core.errors import BadRequestError, ConflictError
 from app.core.passwords import (
     hash_password,
     validate_password_length,
@@ -47,3 +47,18 @@ class UserService:
     def find_by_email(self, email: str) -> User | None:
         """Look up a user by e-mail (normalized the same way as on register)."""
         return self._repo.find_by_email(self._normalize_email(email))
+
+    def update_base_currency(self, user_id: int, base_currency_id: int) -> User:
+        """Set the currency the account is shown in.
+
+        `core_data` cannot ask `assets` whether the currency exists (that would
+        reverse the module dependency), so the foreign key on
+        `users.base_currency_id` answers: an unknown id fails the flush."""
+        try:
+            with self._repo.transaction():
+                user = self._repo.get_by_id(user_id)
+                return self._repo.set_base_currency(user, base_currency_id)
+        except IntegrityError as err:
+            raise BadRequestError(
+                "Currency does not exist", code="CURRENCY_NOT_FOUND"
+            ) from err

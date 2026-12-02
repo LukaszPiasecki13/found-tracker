@@ -38,6 +38,9 @@ PORTFOLIO_VECTORS_BUDGET = 12
 # the latest rows). Stale rows add one statement per portfolio on top of a fixed part.
 LIST_SETTLED_BUDGET = 16
 LIST_STALE_FIXED = 19
+# `GET /portfolios/account-positions`: the user, the day's job claim, the currencies,
+# the portfolios with their positions, the rate history and the realized profit.
+ACCOUNT_POSITIONS_BUDGET = 12
 # Statement counts of the same reads before the lists were loaded in batches.
 # by the number of portfolios the user owns
 LIST_SETTLED_BEFORE = {1: 30, 6: 50}
@@ -148,6 +151,13 @@ class Account:
                 "vectors": vectors
                 or '["pocket_value_vector","profit_vector","twr_index_vector"]',
             },
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    def account_positions(self) -> Any:
+        response = self.client.get(
+            "/portfolios/account-positions", headers=self.headers
         )
         assert response.status_code == 200, response.text
         return response.json()
@@ -396,3 +406,22 @@ def test_portfolio_list_stale_rows_stay_within_budget(
         ] * owned
         assert count <= LIST_STALE_FIXED + owned
         assert count < LIST_STALE_BEFORE[owned]
+
+
+def test_account_positions_query_count_is_independent_of_portfolio_count(
+    make_account, query_counter: QueryCounter
+) -> None:
+    counts = []
+    for portfolios in (2, 5):
+        account = make_account(portfolios)
+        account.account_positions()  # the first request of the day starts its refresh
+        account.session.expunge_all()
+        body, count = _measure(query_counter, account.account_positions)
+        counts.append(count)
+        assert body["positions"]
+    # Nothing per portfolio or per asset; the only lock is the day's job claim, never
+    # a portfolio row (a rebuild's lock must not wait on a read).
+    assert counts[0] == counts[1]
+    assert counts[1] <= ACCOUNT_POSITIONS_BUDGET
+    locking = [s for s in query_counter.statements if "FOR UPDATE" in s]
+    assert not any("portfolios_portfolio" in statement for statement in locking)

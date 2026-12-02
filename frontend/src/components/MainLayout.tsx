@@ -3,6 +3,7 @@ import { Outlet, useLocation } from 'react-router-dom';
 import { Box, CircularProgress } from '@mui/material';
 import { useSidebarDrawer } from '../hooks/useSidebarDrawer';
 import ErrorBoundary from './ErrorBoundary';
+import PortfolioSwitcher from './layout/PortfolioSwitcher';
 import Sidebar from './layout/Sidebar';
 import Topbar from './layout/Topbar';
 import SettingsDialog from './settings/SettingsDialog';
@@ -41,6 +42,7 @@ export default function MainLayout() {
           isSidebarOpen={drawer.isOpen}
           collapsed={collapsed}
           onToggleSidebar={() => setCollapsed((c) => !c)}
+          actions={<PortfolioSwitcher />}
         />
         <Box component="main" sx={{ flex: 1, minWidth: 0, overflow: 'auto', p: 3 }}>
           <ErrorBoundary variant="page" resetKey={location.pathname}>

@@ -56,6 +56,21 @@ describe('query cache persistence', () => {
     expect(saved.state.queries.map((query) => query.queryKey)).toEqual([['pockets']]);
   });
 
+  it('does not save the account positions', () => {
+    const client = new QueryClient();
+    client.setQueryData(['account-positions'], { currency: 'PLN' });
+    client.setQueryData(['pockets'], [{ id: 1 }]);
+    const stop = persistQueryCache(client);
+    client.setQueryData(['pockets'], [{ id: 2 }]);
+    vi.advanceTimersByTime(1000);
+    stop();
+
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as {
+      state: { queries: { queryKey: unknown[] }[] };
+    };
+    expect(saved.state.queries.map((query) => query.queryKey)).toEqual([['pockets']]);
+  });
+
   it('writes once for a burst of changes', () => {
     const client = new QueryClient();
     const storage = { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn() };

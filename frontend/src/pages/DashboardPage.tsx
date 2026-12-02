@@ -3,6 +3,7 @@ import { Alert, Box, Typography, Divider } from '@mui/material';
 import { PortfolioOverview } from '../components/PortfolioOverview';
 import PocketsList from '../components/PocketsList';
 import { useCurrencies, usePockets } from '../hooks/usePockets';
+import { useAccountCurrency } from '../hooks/useAccountCurrency';
 import { computeDashboardTotals } from '../lib/dashboard';
 
 export default function DashboardPage() {
@@ -10,7 +11,12 @@ export default function DashboardPage() {
   const { data: currencies, isLoading: currenciesLoading } = useCurrencies();
   const isLoading = pocketsLoading || currenciesLoading;
 
-  const totals = useMemo(() => computeDashboardTotals(pockets, currencies), [pockets, currencies]);
+  const accountCurrency = useAccountCurrency();
+
+  const totals = useMemo(
+    () => computeDashboardTotals(pockets, currencies, accountCurrency),
+    [pockets, currencies, accountCurrency]
+  );
 
   return (
     <Box>
@@ -20,7 +26,7 @@ export default function DashboardPage() {
 
       {totals.isRateUnavailable && (
         <Alert severity="error" sx={{ mb: 2 }}>
-          Brak kursu PLN — nie można przeliczyć sum portfeli na złote.
+          Brak kursu waluty konta ({accountCurrency}) — nie można przeliczyć sum portfeli.
         </Alert>
       )}
       {totals.unvaluedCount > 0 && (
@@ -36,6 +42,7 @@ export default function DashboardPage() {
         investedCapital={totals.totalDeposited}
         portfolioCount={totals.portfolioCount}
         returnPct={totals.returnPct}
+        currencyCode={accountCurrency}
         isLoading={isLoading}
       />
 

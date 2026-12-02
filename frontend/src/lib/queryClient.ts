@@ -28,6 +28,7 @@ const PORTFOLIO_DATA_KEYS = [
   ['imports'],
   ['pocket-vectors'],
   ['account-vectors'],
+  ['account-positions'],
   ['currency-split'],
 ] as const;
 

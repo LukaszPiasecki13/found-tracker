@@ -1,5 +1,5 @@
 import api from '../lib/api';
-import type { Position } from '../types/api';
+import type { AccountPositionsResponse, Position } from '../types/api';
 
 export const positionService = {
   // Positions at the stored prices (no side effects on the server).
@@ -7,6 +7,12 @@ export const positionService = {
     const response = await api.get<Position[]>('/portfolios/positions', {
       params: { portfolio_name: pocketName },
     });
+    return response.data;
+  },
+
+  // Every portfolio merged per asset, in the account currency (no side effects).
+  async getAccountPositions(): Promise<AccountPositionsResponse> {
+    const response = await api.get<AccountPositionsResponse>('/portfolios/account-positions');
     return response.data;
   },
 

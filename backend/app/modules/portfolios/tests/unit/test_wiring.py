@@ -21,6 +21,7 @@ from app.modules.portfolios.services import (
     PortfolioService,
     PositionService,
 )
+from app.modules.portfolios.services.account_positions import AccountPositionService
 from app.modules.portfolios.services.daily_series import (
     DailySeriesWriter,
     SeriesRowsBuilder,
@@ -58,6 +59,19 @@ def test_builders_assemble_every_service_on_one_session() -> None:
     assert isinstance(metrics._market_data, MarketDataService)
     assert isinstance(metrics._prices, PriceService)
     assert isinstance(metrics._fx_rates, FxRateService)
+
+
+def test_account_position_service_is_assembled_on_the_session() -> None:
+    session = MagicMock()
+
+    service = wiring.build_account_position_service(session)
+
+    assert isinstance(service, AccountPositionService)
+    assert service._portfolios.session is session
+    assert service._lots.session is session
+    assert isinstance(service._valuator, PortfolioValuator)
+    assert isinstance(service._fx, FxMapBuilder)
+    assert isinstance(service._currencies, CurrencyService)
 
 
 def test_domain_components_are_built_and_injected() -> None:

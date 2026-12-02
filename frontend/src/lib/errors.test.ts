@@ -22,6 +22,12 @@ describe('getErrorMessage', () => {
     ).toBe('Zbyt wiele prób, spróbuj ponownie za chwilę');
   });
 
+  it('maps a missing rate to a message about the account view', () => {
+    expect(getErrorMessage(httpError(404, { code: 'RATE_MISSING', detail: 'Rate missing' }))).toBe(
+      'Brak kursu waluty jednego z portfeli — nie można policzyć widoku zbiorczego'
+    );
+  });
+
   it('falls back to the status message for an unknown code', () => {
     expect(getErrorMessage(httpError(403, { code: 'SOMETHING_NEW', detail: 'Forbidden' }))).toBe(
       'Nie masz uprawnień do tej operacji'

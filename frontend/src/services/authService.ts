@@ -23,6 +23,11 @@ export const authService = {
     return response.data;
   },
 
+  async updateCurrentUser(data: { base_currency_id: number }): Promise<UserProfile> {
+    const response = await api.patch<UserProfile>('/auth/me', data);
+    return response.data;
+  },
+
   logout(): void {
     tokenStorage.clear();
   },

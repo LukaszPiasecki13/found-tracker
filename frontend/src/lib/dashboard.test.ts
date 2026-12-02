@@ -12,6 +12,7 @@ const currency = (id: number, code: string, exchange_rate: number): Currency => 
 });
 const PLN = currency(1, 'PLN', 0.25);
 const EUR = currency(2, 'EUR', 1.25);
+const USD = currency(3, 'USD', 1);
 
 const pocket = (overrides: Partial<Pocket>): Pocket => ({
   id: 1,
@@ -54,6 +55,25 @@ describe('computeDashboardTotals', () => {
       [PLN, EUR]
     );
     expect(totals.totalValue).toBeCloseTo(450);
+  });
+
+  it('sums in the account currency it is given', () => {
+    // 1000 PLN = 250 USD; 90 EUR = 112.5 USD; together 362.5 USD.
+    const totals = computeDashboardTotals(
+      [
+        pocket({ id: 1, total_value: 1000 }),
+        pocket({ id: 2, base_currency: EUR, total_value: 90 }),
+      ],
+      [PLN, EUR, USD],
+      'USD'
+    );
+    expect(totals.totalValue).toBeCloseTo(362.5);
+    expect(totals.isRateUnavailable).toBe(false);
+  });
+
+  it('reports a missing rate of the account currency', () => {
+    const totals = computeDashboardTotals([pocket({ total_value: 1000 })], [PLN, EUR], 'USD');
+    expect(totals).toMatchObject({ isRateUnavailable: true, totalValue: 0 });
   });
 
   it('weights each portfolio TWR by its value in PLN', () => {

@@ -46,8 +46,14 @@ export function pieSlices(
   return slices;
 }
 
+/** What the allocation reads of a position: a portfolio's or an account-wide one. */
+export type AllocatedPosition = Pick<Position, 'asset' | 'market_value'>;
+
 /** Sum of the positions' values (a missing value counts as 0) per key. */
-function valueByKey(positions: Position[], keyOf: (position: Position) => string) {
+function valueByKey(
+  positions: AllocatedPosition[],
+  keyOf: (position: AllocatedPosition) => string
+) {
   const totals = new Map<string, number>();
   for (const position of positions) {
     const key = keyOf(position);
@@ -63,7 +69,7 @@ function valueByKey(positions: Position[], keyOf: (position: Position) => string
  * @param cash - Cash balance of the portfolio
  */
 export function allocationByTicker(
-  positions: Position[],
+  positions: AllocatedPosition[],
   cash: number
 ): Array<{ name: string; value: number }> {
   return pieSlices(
@@ -74,7 +80,7 @@ export function allocationByTicker(
 
 /** Same as `allocationByTicker`, grouped by the name of the asset class. */
 export function allocationByAssetClass(
-  positions: Position[],
+  positions: AllocatedPosition[],
   cash: number
 ): Array<{ name: string; value: number }> {
   return pieSlices(

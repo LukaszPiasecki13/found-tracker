@@ -5,7 +5,7 @@ import {
   dropZeroSeries,
   pieSlices,
 } from './portfolioSeries';
-import { asset, position } from '../test/factories';
+import { accountPosition, asset, position } from '../test/factories';
 
 describe('dropZeroSeries', () => {
   it('keeps only stacks with a positive value somewhere in the range', () => {
@@ -97,5 +97,32 @@ describe('allocationByAssetClass', () => {
   it('drops a class whose total is not positive', () => {
     const rows = [position({ market_value: -3 })];
     expect(allocationByAssetClass(rows, 20)).toEqual([{ name: 'Gotówka', value: 20 }]);
+  });
+});
+
+describe('allocation of account-wide positions', () => {
+  it('accepts merged positions and groups them like portfolio ones', () => {
+    const merged = [
+      accountPosition({
+        asset: asset({ ticker: 'AAPL', asset_class: { id: 1, name: 'Akcje' } }),
+        market_value: 6000,
+      }),
+      accountPosition({
+        asset_id: 4,
+        asset: asset({ id: 4, ticker: 'VWCE', asset_class: { id: 2, name: 'ETF' } }),
+        market_value: 3000,
+      }),
+      accountPosition({ asset_id: 5, asset: asset({ id: 5, ticker: 'ZERO' }), market_value: 0 }),
+    ];
+
+    expect(allocationByTicker(merged, 1000)).toEqual([
+      { name: 'AAPL', value: 6000 },
+      { name: 'VWCE', value: 3000 },
+      { name: 'Gotówka', value: 1000 },
+    ]);
+    expect(allocationByAssetClass(merged, 0)).toEqual([
+      { name: 'Akcje', value: 6000 },
+      { name: 'ETF', value: 3000 },
+    ]);
   });
 });

@@ -3,10 +3,11 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 
-from app.core.errors import ConflictError
+from app.core.errors import BadRequestError, ConflictError, NotFoundError
 from app.infrastructure.sql.repository import SQLRepository
-from app.modules.core_data.schemas.users import UserCreateRequest
+from app.modules.core_data.schemas.users import UserCreateRequest, UserUpdateRequest
 from app.modules.core_data.services.users import UserService
 
 
@@ -122,3 +123,63 @@ def test_register_translates_a_lost_race_on_the_unique_email(
 
     assert raised.value.code == "EMAIL_ALREADY_REGISTERED"
     session.rollback.assert_called_once()
+
+
+def test_update_base_currency_sets_the_currency(
+    service: UserService, repo: MagicMock, session: MagicMock
+) -> None:
+    user = SimpleNamespace(id=7, base_currency_id=None)
+    repo.get_by_id.return_value = user
+    repo.set_base_currency.return_value = user
+
+    assert service.update_base_currency(7, 3) is user
+
+    repo.get_by_id.assert_called_once_with(7)
+    repo.set_base_currency.assert_called_once_with(user, 3)
+    session.commit.assert_called_once()
+
+
+def test_update_base_currency_accepts_the_same_currency_again(
+    service: UserService, repo: MagicMock, session: MagicMock
+) -> None:
+    user = SimpleNamespace(id=7, base_currency_id=3)
+    repo.get_by_id.return_value = user
+    repo.set_base_currency.return_value = user
+
+    assert service.update_base_currency(7, 3) is user
+    session.commit.assert_called_once()
+
+
+def test_update_base_currency_unknown_currency_is_currency_not_found(
+    service: UserService, repo: MagicMock, session: MagicMock
+) -> None:
+    repo.get_by_id.return_value = SimpleNamespace(id=7)
+    repo.set_base_currency.side_effect = IntegrityError(
+        "UPDATE", {}, Exception("foreign key")
+    )
+
+    with pytest.raises(BadRequestError) as raised:
+        service.update_base_currency(7, 999)
+
+    assert raised.value.status_code == 400
+    assert raised.value.code == "CURRENCY_NOT_FOUND"
+    session.commit.assert_not_called()
+    session.rollback.assert_called_once()
+
+
+def test_update_base_currency_missing_user_is_user_not_found(
+    service: UserService, repo: MagicMock, session: MagicMock
+) -> None:
+    repo.get_by_id.side_effect = NotFoundError("User not found", code="USER_NOT_FOUND")
+
+    with pytest.raises(NotFoundError) as raised:
+        service.update_base_currency(7, 3)
+
+    assert raised.value.code == "USER_NOT_FOUND"
+    repo.set_base_currency.assert_not_called()
+    session.commit.assert_not_called()
+
+
+def test_update_request_schema_forbids_unknown_fields() -> None:
+    with pytest.raises(ValueError):
+        UserUpdateRequest.model_validate({"base_currency_id": 2, "email": "x@y.pl"})

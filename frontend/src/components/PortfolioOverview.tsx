@@ -19,11 +19,10 @@ interface PortfolioOverviewProps {
    * historical FX series, see ADR-0015). `null` when no portfolio has a return.
    */
   returnPct?: number | null;
+  /** The currency the amounts are in (the account currency); PLN by default. */
+  currencyCode?: string;
   isLoading?: boolean;
 }
-
-// Dashboard tiles round to whole złoty.
-const formatPln = (value: number) => formatMoney(value, 'PLN', 'symbol', 0);
 
 interface StatCardProps {
   label: string;
@@ -65,8 +64,11 @@ export function PortfolioOverview({
   investedCapital,
   portfolioCount,
   returnPct = null,
+  currencyCode = 'PLN',
   isLoading = false,
 }: PortfolioOverviewProps) {
+  // Dashboard tiles round to whole units of the currency.
+  const formatAmount = (value: number) => formatMoney(value, currencyCode, 'symbol', 0);
   const isGain = totalProfit >= 0;
   const profitColor = isGain ? 'success.main' : 'error.main';
   const TrendIcon = isGain ? TrendingUpIcon : TrendingDownIcon;
@@ -82,12 +84,12 @@ export function PortfolioOverview({
             label="Całkowita wartość"
             icon={<WalletIcon />}
             isLoading={isLoading}
-            value={formatPln(totalValue)}
+            value={formatAmount(totalValue)}
             footer={
               <Box sx={{ display: 'flex', alignItems: 'center', color: profitColor }}>
                 <TrendIcon sx={{ fontSize: 16, mr: 0.5 }} />
                 <Typography variant="body2">
-                  {formatPln(totalProfit)} ({returnLabel})
+                  {formatAmount(totalProfit)} ({returnLabel})
                 </Typography>
               </Box>
             }
@@ -99,7 +101,7 @@ export function PortfolioOverview({
             label="Zysk/Strata"
             icon={<PercentIcon />}
             isLoading={isLoading}
-            value={`${isGain ? '+' : ''}${formatPln(totalProfit)}`}
+            value={`${isGain ? '+' : ''}${formatAmount(totalProfit)}`}
             valueColor={profitColor}
             footer={
               <Box sx={{ display: 'flex', alignItems: 'center', color: profitColor }}>
@@ -120,7 +122,7 @@ export function PortfolioOverview({
             label="Zainwestowane"
             icon={<AttachMoneyIcon />}
             isLoading={isLoading}
-            value={formatPln(investedCapital)}
+            value={formatAmount(investedCapital)}
             footer={
               <Typography variant="body2" color="text.secondary">
                 Wpłaty netto

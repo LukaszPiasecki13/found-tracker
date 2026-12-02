@@ -89,6 +89,8 @@ export interface UserProfile {
   id: number;
   email: string;
   is_active: boolean;
+  // The currency the whole account is shown in; null until the user sets it (PLN then).
+  base_currency_id: number | null;
 }
 
 export interface Pocket {
@@ -183,6 +185,41 @@ export interface PocketVectorsResponse {
   drawdown_vector?: number[];
   xirr_vector?: (number | null)[];
   benchmarks?: Record<string, number[]>;
+}
+
+/** What one portfolio holds of an asset, in the account currency. */
+export interface AccountPositionHolding {
+  portfolio_id: number;
+  portfolio_name: string;
+  quantity: number;
+  market_value: number;
+  cost_basis: number;
+  unrealized_pnl: number;
+}
+
+/** One asset over all portfolios, in the account currency. */
+export interface AccountPosition {
+  asset_id: number;
+  asset: Asset;
+  quantity: number;
+  market_value: number;
+  cost_basis: number;
+  unrealized_pnl: number;
+  return_pct: number;
+  weight_pct: number;
+  holdings: AccountPositionHolding[];
+}
+
+/** `GET /portfolios/account-positions`: the whole account in `currency`. */
+export interface AccountPositionsResponse {
+  currency: string;
+  cash_balance: number;
+  positions_value: number;
+  total_value: number;
+  total_deposited: number;
+  total_profit_loss: number;
+  realized_profit: number;
+  positions: AccountPosition[];
 }
 
 export interface CurrencySplitItem {

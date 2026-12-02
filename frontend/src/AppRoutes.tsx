@@ -10,6 +10,8 @@ import RegisterPage from './pages/RegisterPage';
 const DashboardPage = lazy(() => import('./pages/DashboardPage'));
 const PocketDetailsPage = lazy(() => import('./pages/PocketDetailsPage'));
 const PocketHistoryPage = lazy(() => import('./pages/PocketHistoryPage'));
+const AggregatePortfolioPage = lazy(() => import('./pages/AggregatePortfolioPage'));
+const AggregateHistoryPage = lazy(() => import('./pages/AggregateHistoryPage'));
 const ChartsPage = lazy(() => import('./pages/ChartsPage'));
 
 export default function AppRoutes() {
@@ -29,6 +31,8 @@ export default function AppRoutes() {
       >
         <Route index element={<DashboardPage />} />
         <Route path="charts" element={<ChartsPage />} />
+        <Route path="portfolio" element={<AggregatePortfolioPage />} />
+        <Route path="portfolio/history" element={<AggregateHistoryPage />} />
         <Route path="pockets/:slug" element={<PocketDetailsPage />} />
         <Route path="pockets/:slug/history" element={<PocketHistoryPage />} />
       </Route>

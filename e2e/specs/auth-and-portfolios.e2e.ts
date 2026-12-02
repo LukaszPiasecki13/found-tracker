@@ -42,14 +42,16 @@ const currentPath = (page: Page): string => new URL(page.url()).pathname;
 const portfolioCard = (page: Page, name: string) =>
   page.locator('.MuiCard-root').filter({ has: page.getByRole('link', { name, exact: true }) });
 
-/** Expands the sidebar's "Moje portfele" section (once) and returns its entries' names. */
-async function sidebarPocketNames(page: Page): Promise<string[]> {
-  const toggle = page.getByRole('button', { name: 'Moje portfele', exact: true });
-  if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
-  // Wait for the section's transition to finish; it may hold no entries at all.
-  const section = page.getByRole('navigation').locator('.MuiCollapse-root');
-  await expect(section).toHaveClass(/MuiCollapse-entered/);
-  return page.getByRole('navigation').locator('a[href^="/pockets/"]').allTextContents();
+/** Opens the portfolio switcher in the top bar and returns the portfolio names it lists
+ * (without the "all portfolios" view and the add action), then closes it. */
+async function switcherPocketNames(page: Page): Promise<string[]> {
+  await page.getByRole('button', { name: /^Wybrany widok:/ }).click();
+  const menu = page.getByRole('menu');
+  await expect(menu).toBeVisible();
+  const names = await menu.locator('.MuiListItemText-primary').allTextContents();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  return names.filter((name) => name !== 'Wszystkie portfele');
 }
 
 /** Logs in through the UI and waits for the dashboard. */
@@ -170,8 +172,8 @@ test.describe('portfolio creation', () => {
     expect(created).toHaveLength(1);
     expect(created[0]?.base_currency.code).toBe('EUR');
 
-    // The sidebar gained the entry.
-    expect(await sidebarPocketNames(page)).toContain(name);
+    // The portfolio switcher gained the entry.
+    expect(await switcherPocketNames(page)).toContain(name);
   });
 });
 
@@ -241,7 +243,7 @@ test.describe('user isolation', () => {
     await logInThroughUi(page, other.email, PASSWORD);
     await expect(page.getByText('Brak portfeli. Dodaj swój pierwszy portfel!')).toBeVisible();
     await expect(page.getByRole('link', { name: secret, exact: true })).toHaveCount(0);
-    expect(await sidebarPocketNames(page)).toEqual([]);
+    expect(await switcherPocketNames(page)).toEqual([]);
 
     await page.goto(pocketRoute(secret));
     await expect(page.getByText(`Nie znaleziono portfela „${secret}”`)).toBeVisible();

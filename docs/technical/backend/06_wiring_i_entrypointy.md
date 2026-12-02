@@ -1,7 +1,7 @@
 ---
 id: be-wiring-entrypoints
 status: current
-last_reviewed: 2026-10-03
+last_reviewed: 2026-12-02
 type: mixed
 scope: backend/wiring-entrypoints
 applies_to:
@@ -65,7 +65,7 @@ def build_operation_service(session: Session) -> OperationService:
 - Builder przyjmuje `Session` i tylko to, co naprawdę zmienne między wywołaniami; konfigurację czyta z `core.config.get_settings()`.
 - Builder cudzego modułu wołaj przez import modułu (`from app.modules.x import wiring as x_wiring`), nie przez `from ... import build_y` — to toleruje cykl między `wiring.py`.
 - Nigdy nie importuj `fastapi` ani żadnego `dependencies.py`.
-- Builder powstaje dla **każdego** serwisu, także takiego, którego dziś używa tylko HTTP.
+- Builder powstaje dla **każdego** serwisu, także takiego, którego dziś używa tylko HTTP (np. `build_account_position_service` dla `GET /portfolios/account-positions`, z `get_account_position_service = provide(...)`).
 - Serwis bez sesji (np. `TokenService`, `PasswordService` — zależne tylko od konfiguracji) też ma builder; `wiring.py` czyta konfigurację.
 
 ## 3. `dependencies.py` — adapter FastAPI

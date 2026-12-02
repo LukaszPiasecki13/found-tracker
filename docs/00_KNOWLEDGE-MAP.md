@@ -41,11 +41,11 @@ Wiedza dzieli się na **warstwy według roli**. Przy sprzeczności wygrywa warst
 | Dokument | Co zawiera |
 |---|---|
 | [`business/CONTEXT.md`](./business/CONTEXT.md) | Słownik domeny: Portfel, Pozycja, Operacja, Walor, Klasa waloru, Waluta, Metryki. **Obowiązujące nazewnictwo** w kodzie, dokumentach i rozmowie |
-| [`business/adr/`](./business/adr/) | ADR-y biznesowe (0001–0005 i 0007 `Accepted`, decyzje właściciela, zbiorczo w [analizie końcowej](./research/00_analiza_koncowa.md); 0008 `Proposed`): [0001 Portfel = rachunek](./business/adr/0001-portfel-jest-rachunkiem.md), [0002 koszt nabycia, partie FIFO](./business/adr/0002-koszt-nabycia-partie-fifo.md), [0003 gotówka wielowalutowa](./business/adr/0003-gotowka-wielowalutowa.md), [0004 metodologia stóp zwrotu](./business/adr/0004-metodologia-stop-zwrotu.md), [0005 daty operacji: dzień i kolejność](./business/adr/0005-daty-operacji-dzien-i-kolejnosc.md), [0007 dane referencyjne i usuwanie](./business/adr/0007-dane-referencyjne-i-usuwanie.md), [0008 benchmarki wielokrotne](./business/adr/0008-benchmarki-wielokrotne.md) |
+| [`business/adr/`](./business/adr/) | ADR-y biznesowe (0001–0005 i 0007 `Accepted`, decyzje właściciela, zbiorczo w [analizie końcowej](./research/00_analiza_koncowa.md); 0008–0009 `Proposed`): [0001 Portfel = rachunek](./business/adr/0001-portfel-jest-rachunkiem.md), [0002 koszt nabycia, partie FIFO](./business/adr/0002-koszt-nabycia-partie-fifo.md), [0003 gotówka wielowalutowa](./business/adr/0003-gotowka-wielowalutowa.md), [0004 metodologia stóp zwrotu](./business/adr/0004-metodologia-stop-zwrotu.md), [0005 daty operacji: dzień i kolejność](./business/adr/0005-daty-operacji-dzien-i-kolejnosc.md), [0007 dane referencyjne i usuwanie](./business/adr/0007-dane-referencyjne-i-usuwanie.md), [0008 benchmarki wielokrotne](./business/adr/0008-benchmarki-wielokrotne.md), [0009 widok zbiorczy „Wszystkie portfele”](./business/adr/0009-widok-zbiorczy-wszystkich-portfeli.md) |
 
 ## ADR-y techniczne
 
-Numeracja w `docs/technical/adr/`, niezależna od biznesowych. Status ADR-a żyje w front-matterze (`status:`). ADR-y 0013–0017 i 0019–0020 mają status **Accepted**; 0018 (import), 0021, 0022, 0024, 0025 oraz 0001–0012 są `Proposed` — status zmienia człowiek.
+Numeracja w `docs/technical/adr/`, niezależna od biznesowych. Status ADR-a żyje w front-matterze (`status:`). ADR-y 0013–0017 i 0019–0020 mają status **Accepted**; 0018 (import), 0021, 0022, 0024, 0025, 0026 oraz 0001–0012 są `Proposed` — status zmienia człowiek.
 
 | Dokument | Decyzja |
 |---|---|
@@ -74,6 +74,7 @@ Numeracja w `docs/technical/adr/`, niezależna od biznesowych. Status ADR-a żyj
 | [`0023`](./technical/adr/0023-benchmark-jako-asset-index.md) | Benchmark jako Asset z `asset_type="index"`, pełne reużycie pipeline'u cen, brak migracji (propozycja) |
 | [`0024`](./technical/adr/0024-dane-rynkowe-poza-zadaniem-nbp-batch-cache.md) | Żądanie nie czeka na dostawcę: przebudowa snapshotów i backfill w tle, kursy z NBP + fallback Yahoo, zbiorcze pobieranie i cache, cache zapytań we froncie (propozycja) |
 | [`0025`](./technical/adr/0025-serie-wykresow-w-snapshotach-dziennych.md) | Serie wykresów (wartość walorów, wpłaty, koszt, dywidendy) w `portfolios_daily`; wykresy Portfela i konta czytają zapis, kalkulator jako ścieżka zapasowa; korekty cen i kursów przez `assets_price_change` (rozszerza 0016, propozycja) |
+| [`0026`](./technical/adr/0026-agregacja-pozycji-konta-i-waluta-konta.md) | Pozycje całego konta scalane po walorze w backendzie (`GET /portfolios/account-positions`); waluta konta ustawiana przez `PATCH /auth/me`, istnienie waluty sprawdza klucz obcy (odstępstwo od 0013 pkt 5, propozycja) |
 
 ## L2 — Kontrakty
 

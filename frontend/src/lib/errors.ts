@@ -23,6 +23,7 @@ export const ERROR_MESSAGES: Record<string, string> = {
   PORTFOLIO_CURRENCY_LOCKED: 'Walutę portfela można zmienić tylko przed pierwszą operacją',
   MIXED_BASE_CURRENCIES: 'Portfele mają różne waluty bazowe — nie można ich zsumować',
   OPERATION_NOT_FOUND: 'Nie znaleziono operacji',
+  RATE_MISSING: 'Brak kursu waluty jednego z portfeli — nie można policzyć widoku zbiorczego',
   INVALID_OPERATION: 'Operacja jest niezgodna z regułami portfela',
   OPERATION_REQUIRES_ASSET: 'Wybierz walor dla tej operacji',
   OPERATION_FORBIDS_ASSET: 'Ten typ operacji nie dotyczy waloru',

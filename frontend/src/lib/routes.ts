@@ -25,3 +25,8 @@ export type PocketSection = 'history';
  */
 export const pocketPath = (name: string, section?: PocketSection): string =>
   `/pockets/${encodeURIComponent(name)}${section ? `/${section}` : ''}`;
+
+/** URL of the all-portfolios view. It lives outside `/pockets/:slug`, so no portfolio name
+ * can collide with it. */
+export const aggregatePath = (section?: PocketSection): string =>
+  `/portfolio${section ? `/${section}` : ''}`;

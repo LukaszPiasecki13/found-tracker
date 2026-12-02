@@ -17,7 +17,7 @@ describe('shouldRetry', () => {
 });
 
 describe('invalidatePortfolioData', () => {
-  it('marks every ledger-derived query stale, charts included', async () => {
+  it('marks every ledger-derived query stale, charts and account positions included', async () => {
     const client = new QueryClient();
     const keys = [
       ['pockets'],
@@ -26,6 +26,7 @@ describe('invalidatePortfolioData', () => {
       ['imports', 1],
       ['pocket-vectors', 'Main', '2024-01-01', '2024-12-31'],
       ['account-vectors', '2024-01-01', '2024-12-31'],
+      ['account-positions'],
       ['currency-split', null],
     ];
     keys.forEach((key) => client.setQueryData(key, { cached: true }));

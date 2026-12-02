@@ -1,4 +1,13 @@
-import type { Asset, Currency, Operation, Pocket, Position } from '../types/api';
+import type {
+  AccountPosition,
+  AccountPositionsResponse,
+  Asset,
+  Currency,
+  Operation,
+  Pocket,
+  Position,
+  UserProfile,
+} from '../types/api';
 
 /** Complete test objects: pass only what the test is about, no `as` casts. */
 
@@ -65,5 +74,57 @@ export const operation = (overrides: Partial<Operation> = {}): Operation => ({
   notes: '',
   operation_date: '2024-03-01',
   created_at: '2024-03-01T10:00:00',
+  ...overrides,
+});
+
+export const userProfile = (overrides: Partial<UserProfile> = {}): UserProfile => ({
+  id: 1,
+  email: 'user@example.com',
+  is_active: true,
+  base_currency_id: null,
+  ...overrides,
+});
+
+export const accountPosition = (overrides: Partial<AccountPosition> = {}): AccountPosition => ({
+  asset_id: 3,
+  asset: asset(),
+  quantity: 15,
+  market_value: 6000,
+  cost_basis: 4800,
+  unrealized_pnl: 1200,
+  return_pct: 25,
+  weight_pct: 60,
+  holdings: [
+    {
+      portfolio_id: 1,
+      portfolio_name: 'IKE',
+      quantity: 10,
+      market_value: 4000,
+      cost_basis: 3200,
+      unrealized_pnl: 800,
+    },
+    {
+      portfolio_id: 2,
+      portfolio_name: 'XTB',
+      quantity: 5,
+      market_value: 2000,
+      cost_basis: 1600,
+      unrealized_pnl: 400,
+    },
+  ],
+  ...overrides,
+});
+
+export const accountPositions = (
+  overrides: Partial<AccountPositionsResponse> = {}
+): AccountPositionsResponse => ({
+  currency: 'PLN',
+  cash_balance: 4000,
+  positions_value: 6000,
+  total_value: 10000,
+  total_deposited: 8000,
+  total_profit_loss: 2000,
+  realized_profit: 150,
+  positions: [accountPosition()],
   ...overrides,
 });

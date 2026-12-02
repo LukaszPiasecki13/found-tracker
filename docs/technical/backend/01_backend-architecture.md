@@ -1,7 +1,7 @@
 ---
 id: be-architecture
 status: current
-last_reviewed: 2026-12-01
+last_reviewed: 2026-12-02
 type: mixed
 scope: backend/architecture
 applies_to:
@@ -336,7 +336,7 @@ Każdy moduł ma własny dokument; tu tylko granice odpowiedzialności.
 | `core_data` | Użytkownik (konto, e-mail, hash hasła, aktywność) | [`02_core_data_module.md`](./02_core_data_module.md) |
 | `security` | Logowanie, JWT access/refresh, hashowanie haseł. **Nie** przechowuje użytkowników (to `core_data`) | [`03_security_module.md`](./03_security_module.md) |
 | `assets` | Waluty, klasy waloru, walory, dane rynkowe (Yahoo Finance) | [`04_assets_module.md`](./04_assets_module.md) |
-| `portfolios` | Portfele, pozycje, operacje, metryki i wektory | [`05_portfolios_module.md`](./05_portfolios_module.md) |
+| `portfolios` | Portfele, pozycje (też scalone po walorze dla całego konta), operacje, metryki i wektory | [`05_portfolios_module.md`](./05_portfolios_module.md) |
 
 Kierunek zależności między modułami: `portfolios` → `assets`, `portfolios` → `core_data`; `security` → `core_data`. `assets` i `core_data` nie zależą od `portfolios`.
 

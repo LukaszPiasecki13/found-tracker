@@ -26,6 +26,7 @@ from app.modules.portfolios.repositories.operations import OperationRepository
 from app.modules.portfolios.repositories.portfolios import PortfolioRepository
 from app.modules.portfolios.repositories.positions import PositionRepository
 from app.modules.portfolios.services.account_metrics import AccountMetricsService
+from app.modules.portfolios.services.account_positions import AccountPositionService
 from app.modules.portfolios.services.currency_split import CurrencySplitService
 from app.modules.portfolios.services.daily_series import (
     DailySeriesWriter,
@@ -209,4 +210,17 @@ def build_currency_split_service(session: Session) -> CurrencySplitService:
         build_position_service(session),
         assets_wiring.build_currency_service(session),
         build_fx_rate_service(session),
+    )
+
+
+def build_account_position_service(session: Session) -> AccountPositionService:
+    """The account's merged positions: every portfolio valued like
+    `PositionService` does and converted to the account currency at the current
+    rate; reads currencies once and builds the rate map once."""
+    return AccountPositionService(
+        PortfolioRepository(session),
+        LotRepository(session),
+        build_portfolio_valuator(),
+        build_fx_map_builder(session),
+        assets_wiring.build_currency_service(session),
     )

@@ -20,7 +20,12 @@ vi.mock('../services/authService', () => ({
   },
 }));
 
-const user: UserProfile = { id: 1, email: 'jan@example.com', is_active: true };
+const user: UserProfile = {
+  id: 1,
+  email: 'jan@example.com',
+  is_active: true,
+  base_currency_id: null,
+};
 const mocked = vi.mocked(authService);
 
 const Where = () => {

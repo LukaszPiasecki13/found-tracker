@@ -1,9 +1,7 @@
-import { useState } from 'react';
 import { Link as RouterLink, useLocation } from 'react-router-dom';
 import {
   Box,
-  CircularProgress,
-  Collapse,
+  Divider,
   Drawer,
   List,
   ListItem,
@@ -13,13 +11,13 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material';
-import PocketIcon from '@mui/icons-material/AccountBalance';
+import OverviewIcon from '@mui/icons-material/AccountBalance';
+import HistoryIcon from '@mui/icons-material/History';
 import DashboardIcon from '@mui/icons-material/Dashboard';
-import ExpandLess from '@mui/icons-material/ExpandLess';
-import ExpandMore from '@mui/icons-material/ExpandMore';
 import ChartsIcon from '@mui/icons-material/ShowChart';
-import { usePockets } from '../../hooks/usePockets';
-import { pocketPath } from '../../lib/routes';
+import { usePortfolioView } from '../../hooks/usePortfolioView';
+import type { PortfolioView } from '../../lib/portfolioView';
+import { aggregatePath, pocketPath } from '../../lib/routes';
 import { TOPBAR_HEIGHT } from './Topbar';
 import UserMenu from './UserMenu';
 
@@ -44,6 +42,20 @@ interface SidebarProps {
   collapsed: boolean;
   onOpenSettings: () => void;
 }
+
+/** The items that act on the selected view (all portfolios, or one). */
+const viewItems = (view: PortfolioView): NavItem[] => [
+  {
+    label: 'Przegląd i walory',
+    path: view.kind === 'aggregate' ? aggregatePath() : pocketPath(view.name),
+    icon: <OverviewIcon />,
+  },
+  {
+    label: 'Historia operacji',
+    path: view.kind === 'aggregate' ? aggregatePath('history') : pocketPath(view.name, 'history'),
+    icon: <HistoryIcon />,
+  },
+];
 
 const itemSx = {
   minHeight: 44,
@@ -71,8 +83,7 @@ export default function Sidebar({
   onOpenSettings,
 }: SidebarProps) {
   const location = useLocation();
-  const [pocketsOpen, setPocketsOpen] = useState(false);
-  const { data: pockets, isLoading, error } = usePockets();
+  const view = usePortfolioView();
 
   // Only the static column collapses; the drawer always shows labels.
   const compact = isDesktop && collapsed;
@@ -134,64 +145,31 @@ export default function Sidebar({
           ))}
         </List>
 
+        <Divider sx={{ my: 1.5 }} />
         {!compact && (
-          <List disablePadding sx={{ mt: 2 }}>
-            <ListItem disablePadding>
-              <ListItemButton
-                onClick={() => setPocketsOpen((open) => !open)}
-                aria-expanded={pocketsOpen}
-                sx={itemSx}
-              >
-                <ListItemIcon sx={{ minWidth: 0, color: 'inherit', opacity: 0.7 }}>
-                  <PocketIcon />
-                </ListItemIcon>
-                <ListItemText
-                  primary="Moje portfele"
-                  slotProps={{ primary: { variant: 'body2' } }}
-                />
-                {pocketsOpen ? <ExpandLess /> : <ExpandMore />}
-              </ListItemButton>
-            </ListItem>
-            <Collapse in={pocketsOpen} timeout="auto" unmountOnExit>
-              <List component="div" disablePadding>
-                {isLoading && (
-                  <ListItem>
-                    <CircularProgress size={18} />
-                  </ListItem>
-                )}
-                {error && (
-                  <ListItem>
-                    <ListItemText primary="Błąd ładowania" />
-                  </ListItem>
-                )}
-                {pockets?.map((p) => {
-                  const path = pocketPath(p.name);
-                  // Also selected on the portfolio's sub-pages (history).
-                  const isSelected =
-                    location.pathname === path || location.pathname.startsWith(`${path}/`);
-                  return (
-                    <ListItem key={p.id} disablePadding>
-                      <ListItemButton
-                        component={RouterLink}
-                        to={path}
-                        onClick={closeDrawer}
-                        selected={isSelected}
-                        sx={{ ...itemSx, pl: 6 }}
-                      >
-                        <ListItemText
-                          primary={p.name}
-                          slotProps={{
-                            primary: { variant: 'body2', fontWeight: 'inherit', noWrap: true },
-                          }}
-                        />
-                      </ListItemButton>
-                    </ListItem>
-                  );
-                })}
-              </List>
-            </Collapse>
-          </List>
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            noWrap
+            sx={{
+              display: 'block',
+              px: 1.5,
+              py: 1,
+              fontWeight: 600,
+              textTransform: 'uppercase',
+              letterSpacing: '0.05em',
+            }}
+          >
+            {view.kind === 'aggregate' ? 'Wszystkie portfele' : view.name}
+          </Typography>
         )}
+        <List disablePadding sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+          {viewItems(view).map((item) => (
+            <ListItem key={item.path} disablePadding>
+              {renderNavButton(item)}
+            </ListItem>
+          ))}
+        </List>
       </Box>
 
       <UserMenu onNavigate={closeDrawer} onOpenSettings={onOpenSettings} collapsed={compact} />

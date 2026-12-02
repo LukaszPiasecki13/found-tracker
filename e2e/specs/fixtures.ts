@@ -113,7 +113,7 @@ export const pocketPath = (name: string, section?: 'history'): string =>
 /** A name unique to this test run, so parallel tests never collide. */
 export const uniqueName = (prefix: string): string => `${prefix} ${randomUUID().slice(0, 8)}`;
 
-async function registerUser(request: APIRequestContext): Promise<Api> {
+export async function registerApiUser(request: APIRequestContext): Promise<Api> {
   const email = `e2e-${randomUUID()}@example.com`;
   const registered = await request.post(`${API_URL}/auth/register`, {
     data: { email, password: PASSWORD },
@@ -161,7 +161,7 @@ interface Fixtures {
 
 export const test = base.extend<Fixtures>({
   api: async ({ request }, use) => {
-    await use(await registerUser(request));
+    await use(await registerApiUser(request));
   },
   // Playwright reads the fixture's dependencies from the destructuring pattern.
   // eslint-disable-next-line no-empty-pattern

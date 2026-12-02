@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { usePocketNameParam } from '../hooks/usePocketNameParam';
-import { pocketPath, redirectTargetFrom } from './routes';
+import { aggregatePath, pocketPath, redirectTargetFrom } from './routes';
 
 const ShowName = () => <output>{usePocketNameParam()}</output>;
 
@@ -58,5 +58,16 @@ describe('redirectTargetFrom', () => {
     ['the register page', { from: { pathname: '/register' } }],
   ])('falls back to / for %s', (_label, state) => {
     expect(redirectTargetFrom(state)).toBe('/');
+  });
+});
+
+describe('aggregatePath', () => {
+  it('builds the all-portfolios paths', () => {
+    expect(aggregatePath()).toBe('/portfolio');
+    expect(aggregatePath('history')).toBe('/portfolio/history');
+  });
+
+  it('leaves a portfolio named "portfolio" under /pockets', () => {
+    expect(pocketPath('portfolio')).toBe('/pockets/portfolio');
   });
 });

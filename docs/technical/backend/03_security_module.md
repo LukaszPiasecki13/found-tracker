@@ -1,7 +1,7 @@
 ---
 id: be-security-module
 status: current
-last_reviewed: 2026-11-28
+last_reviewed: 2026-12-02
 type: mixed
 scope: backend/security
 applies_to:
@@ -19,7 +19,8 @@ Uwierzytelnianie (logowanie, tokeny JWT access/refresh), endpointy konta (rejest
 | `POST /auth/login` (także `/auth/token`) | E-mail + hasło → para tokenów `{access, refresh}`; limit `5/minute` na IP |
 | `POST /auth/token/refresh` (także z `/` na końcu) | Token odświeżający → nowa para tokenów; limit `10/minute` |
 | `POST /auth/register` (także `/auth/register/`) | Rejestracja konta przez `core_data.UserService`; `403 REGISTRATION_DISABLED` przy `REGISTRATION_ENABLED=false`; limit `5/minute` |
-| `GET /auth/me` (także `/auth/users/me/`) | Bieżący użytkownik (token dostępu) |
+| `GET /auth/me` (także `/auth/users/me/`) | Bieżący użytkownik (token dostępu), z `base_currency_id` |
+| `PATCH /auth/me` | Zmiana waluty konta (`{base_currency_id}`, `extra="forbid"`) przez `core_data.UserService.update_base_currency`; nieistniejąca waluta → 400 `CURRENCY_NOT_FOUND`; limit `10/minute`; bez aliasu `/auth/users/me/` |
 
 Endpointy konta leżą tu, a nie w `core_data` (który jest właścicielem kont), bo potrzebują `get_current_user` i bramki rejestracji: `security` zależy od `core_data`, więc odwrotny import zamknąłby cykl modułów. Test architektury sprawdza brak cykli także w warstwie HTTP (`api/`, `dependencies.py`).
 

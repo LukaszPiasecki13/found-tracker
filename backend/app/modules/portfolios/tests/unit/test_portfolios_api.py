@@ -24,6 +24,7 @@ from app.modules.portfolios.api import (
 )
 from app.modules.portfolios.dependencies import (
     get_account_metrics_service,
+    get_account_position_service,
     get_fx_rate_service,
     get_metrics_service,
     get_operation_service,
@@ -37,6 +38,7 @@ from app.modules.portfolios.exceptions import (
     PortfolioNotFoundError,
     RateMissingError,
 )
+from app.modules.portfolios.schemas.account_positions import AccountPositionsResponse
 from app.modules.portfolios.schemas.fx_rates import FxRateResponse
 from app.modules.portfolios.schemas.metrics import PortfolioVectorsResponse
 from app.modules.portfolios.schemas.portfolios import PortfolioSummaryResponse
@@ -75,6 +77,7 @@ class Services(SimpleNamespace):
     operations: MagicMock
     metrics: MagicMock
     account_metrics: MagicMock
+    account_positions: MagicMock
     fx_rates: MagicMock
 
 
@@ -86,6 +89,7 @@ def services() -> Services:
         operations=MagicMock(),
         metrics=MagicMock(),
         account_metrics=MagicMock(),
+        account_positions=MagicMock(),
         fx_rates=MagicMock(),
     )
 
@@ -106,6 +110,9 @@ def build_client(
     app.dependency_overrides[get_metrics_service] = lambda: services.metrics
     app.dependency_overrides[get_account_metrics_service] = lambda: (
         services.account_metrics
+    )
+    app.dependency_overrides[get_account_position_service] = lambda: (
+        services.account_positions
     )
     app.dependency_overrides[get_fx_rate_service] = lambda: services.fx_rates
     not_due = MagicMock()
@@ -212,6 +219,7 @@ def test_non_numeric_ids_are_not_routed(services: Services) -> None:
         ("PUT", "/portfolios/operations/1"),
         ("DELETE", "/portfolios/operations/1"),
         ("GET", "/portfolios/portfolio-vectors"),
+        ("GET", "/portfolios/account-positions"),
         ("GET", "/portfolios/fx-rate?from_currency=EUR&to_currency=PLN"),
     ],
 )
@@ -762,6 +770,50 @@ def test_fx_rate_errors_keep_the_contract_with_code(services: Services) -> None:
     response = client.get(
         "/portfolios/fx-rate", params={"from_currency": "GBP", "to_currency": "PLN"}
     )
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "RATE_MISSING"
+
+
+# --- Account positions ---
+
+
+def test_account_positions_returns_numbers_and_passes_the_owner(
+    services: Services,
+) -> None:
+    services.account_positions.account_positions.return_value = (
+        AccountPositionsResponse(
+            currency="PLN",
+            cash_balance=D("10"),
+            positions_value=D("90.5"),
+            total_value=D("100.5"),
+            total_deposited=D("80"),
+            total_profit_loss=D("20.5"),
+            realized_profit=D("1"),
+            positions=[],
+        )
+    )
+
+    response = build_client(services).get("/portfolios/account-positions")
+
+    assert response.status_code == 200
+    services.account_positions.account_positions.assert_called_once_with(7, None)
+    assert response.json() == {
+        "currency": "PLN",
+        "cash_balance": 10.0,
+        "positions_value": 90.5,
+        "total_value": 100.5,
+        "total_deposited": 80.0,
+        "total_profit_loss": 20.5,
+        "realized_profit": 1.0,
+        "positions": [],
+    }
+
+
+def test_account_positions_rate_missing_is_404_with_code(services: Services) -> None:
+    services.account_positions.account_positions.side_effect = RateMissingError()
+
+    response = build_client(services).get("/portfolios/account-positions")
 
     assert response.status_code == 404
     assert response.json()["code"] == "RATE_MISSING"
