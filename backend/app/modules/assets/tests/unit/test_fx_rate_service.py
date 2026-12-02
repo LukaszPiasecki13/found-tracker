@@ -52,9 +52,11 @@ def currency_repo(currency_repo: MagicMock) -> MagicMock:
 
 
 @pytest.fixture
-def service(fx_repo: MagicMock, currency_repo: MagicMock) -> FxRateService:
+def service(
+    fx_repo: MagicMock, currency_repo: MagicMock, change_repo: MagicMock
+) -> FxRateService:
     fx_repo.latest_day_rows.return_value = []
-    return FxRateService(fx_repo, currency_repo, today=lambda: TODAY)
+    return FxRateService(fx_repo, currency_repo, change_repo, today=lambda: TODAY)
 
 
 def _rows(fx_repo: MagicMock, mapping: dict[tuple[int, int], list[SimpleNamespace]]):
@@ -218,6 +220,25 @@ def test_set_manual_rate_writes_a_manual_row_and_syncs_both_caches(
     assert PLN.exchange_rate == Decimal("0.26")
     assert USD.exchange_rate == Decimal("1")
     session.commit.assert_called_once()
+
+
+def test_set_manual_rate_records_change(
+    service: FxRateService, fx_repo: MagicMock, change_repo: MagicMock
+) -> None:
+    _rows(fx_repo, {(PLN.id, USD.id): [_rate(PLN.id, USD.id, TODAY, "0.26", "manual")]})
+
+    service.set_manual_rate(PLN.id, USD.id, date(2026, 9, 1), Decimal("0.26"))
+
+    change_repo.add_rate.assert_called_once_with(PLN.id, USD.id, date(2026, 9, 1))
+
+
+def test_set_manual_rate_rejection_records_no_change(
+    service: FxRateService, change_repo: MagicMock
+) -> None:
+    with pytest.raises(FutureDateError):
+        service.set_manual_rate(PLN.id, USD.id, date(2026, 10, 3), Decimal("1"))
+
+    change_repo.add_rate.assert_not_called()
 
 
 def test_set_manual_rate_of_the_inverse_pair_sets_the_inverted_cache(

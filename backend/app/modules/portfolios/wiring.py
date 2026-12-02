@@ -13,6 +13,7 @@ from app.core.import_parser import ImportParser
 from app.infrastructure.import_parsers import BosParser, XtbParser
 from app.modules.assets import wiring as assets_wiring
 from app.modules.portfolios.domain import (
+    DailySeriesBuilder,
     DailySnapshotBuilder,
     PortfolioLedger,
     PortfolioValuator,
@@ -20,18 +21,25 @@ from app.modules.portfolios.domain import (
 from app.modules.portfolios.repositories.daily import DailyRepository
 from app.modules.portfolios.repositories.imports import ImportRepository
 from app.modules.portfolios.repositories.lots import LotRepository
+from app.modules.portfolios.repositories.market_cursor import MarketCursorRepository
 from app.modules.portfolios.repositories.operations import OperationRepository
 from app.modules.portfolios.repositories.portfolios import PortfolioRepository
 from app.modules.portfolios.repositories.positions import PositionRepository
 from app.modules.portfolios.services.account_metrics import AccountMetricsService
 from app.modules.portfolios.services.currency_split import CurrencySplitService
+from app.modules.portfolios.services.daily_series import (
+    DailySeriesWriter,
+    SeriesRowsBuilder,
+)
 from app.modules.portfolios.services.fx import FxMapBuilder, FxRateService
 from app.modules.portfolios.services.imports import ImportService
+from app.modules.portfolios.services.market_changes import MarketChangeService
 from app.modules.portfolios.services.metrics import MetricsService
 from app.modules.portfolios.services.operations import OperationService
 from app.modules.portfolios.services.portfolios import PortfolioService
 from app.modules.portfolios.services.positions import PositionService
 from app.modules.portfolios.services.snapshots import SnapshotService
+from app.modules.portfolios.services.stored_series import StoredSeriesReader
 
 
 def build_portfolio_valuator() -> PortfolioValuator:
@@ -44,6 +52,26 @@ def build_portfolio_ledger() -> PortfolioLedger:
 
 def build_daily_snapshot_builder() -> DailySnapshotBuilder:
     return DailySnapshotBuilder(build_portfolio_ledger())
+
+
+def build_daily_series_builder() -> DailySeriesBuilder:
+    return DailySeriesBuilder()
+
+
+def build_daily_series_writer(session: Session) -> DailySeriesWriter:
+    """Writes the chart series next to the daily rows (ADR-0025): reads the stored
+    closes and rates through the `assets` services, fetches rates through
+    `MarketDataService` before the portfolio is locked."""
+    return DailySeriesWriter(
+        DailyRepository(session),
+        OperationRepository(session),
+        SeriesRowsBuilder(
+            build_daily_series_builder(),
+            assets_wiring.build_price_service(session),
+            assets_wiring.build_fx_rate_service(session),
+        ),
+        assets_wiring.build_market_data_service(session),
+    )
 
 
 def build_fx_map_builder(session: Session) -> FxMapBuilder:
@@ -67,6 +95,19 @@ def build_snapshot_service(session: Session) -> SnapshotService:
         assets_wiring.build_price_service(session),
         assets_wiring.build_market_data_service(session),
         build_daily_snapshot_builder(),
+        build_daily_series_writer(session),
+    )
+
+
+def build_market_change_service(session: Session) -> MarketChangeService:
+    """Turns the manual price and rate corrections `assets` logged into stale marks
+    on the portfolios they reach (ADR-0016 item 4); reads the log only through
+    `assets`' own service (ADR-0006)."""
+    return MarketChangeService(
+        MarketCursorRepository(session),
+        PortfolioRepository(session),
+        OperationRepository(session),
+        assets_wiring.build_price_change_service(session),
     )
 
 
@@ -117,6 +158,19 @@ def build_import_service(session: Session) -> ImportService:
     )
 
 
+def build_stored_series_reader(session: Session) -> StoredSeriesReader:
+    """Reads the charts' vectors from the stored daily rows (ADR-0025): the rows
+    through `DailyRepository`, today's point from the latest stored quotes and
+    rates through the `assets` services - never from the provider."""
+    return StoredSeriesReader(
+        DailyRepository(session),
+        OperationRepository(session),
+        assets_wiring.build_price_service(session),
+        assets_wiring.build_fx_rate_service(session),
+        build_market_change_service(session),
+    )
+
+
 def build_metrics_service(session: Session) -> MetricsService:
     """Stored prices and rates (DEC-01) through the `assets` services; the provider
     only through `MarketDataService`, for a backfill or a stale current value (DEC-03,
@@ -128,6 +182,8 @@ def build_metrics_service(session: Session) -> MetricsService:
         assets_wiring.build_price_service(session),
         assets_wiring.build_fx_rate_service(session),
         asset_service=assets_wiring.build_asset_service(session),
+        portfolio_repo=PortfolioRepository(session),
+        reader=build_stored_series_reader(session),
     )
 
 
@@ -140,6 +196,8 @@ def build_account_metrics_service(session: Session) -> AccountMetricsService:
         assets_wiring.build_market_data_service(session),
         assets_wiring.build_price_service(session),
         assets_wiring.build_fx_rate_service(session),
+        portfolio_repo=PortfolioRepository(session),
+        reader=build_stored_series_reader(session),
     )
 
 

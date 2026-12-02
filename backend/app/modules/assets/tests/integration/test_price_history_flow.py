@@ -761,3 +761,74 @@ def test_series_many_without_fill_matches_the_series_of_each_asset(
         assert many[asset_id] == service.series(
             asset_id, from_date=start, to_date=TODAY
         )
+
+
+# --- the correction log (ADR-0016 item 4) ---
+
+
+def test_manual_price_and_change_row_are_atomic(
+    integration_session: Session,
+    asset: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.modules.assets.models import PriceChange
+
+    prices = assets_wiring.build_price_service(integration_session)
+    asset_id = int(asset["id"])  # type: ignore[call-overload]
+    day = YESTERDAY - timedelta(days=3)
+
+    prices.set_manual_price(asset_id, day, Decimal("12.5"))
+    prices.set_manual_price(asset_id, day, Decimal("13"))  # replaced: a second change
+    prices.delete_manual_price(asset_id, day)
+
+    changes = integration_session.scalars(
+        select(PriceChange)
+        .where(PriceChange.asset_id == asset_id)
+        .order_by(PriceChange.id)
+    ).all()
+    assert [(c.kind, c.changed_from) for c in changes] == [("price", day)] * 3
+
+    # A failure after the price was written takes the price and its change back.
+    def failing_sync(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(prices, "sync_current_price", failing_sync)
+    other_day = day - timedelta(days=1)
+    with pytest.raises(RuntimeError):
+        prices.set_manual_price(asset_id, other_day, Decimal("99"))
+
+    assert (
+        PriceRepository(integration_session).find(asset_id, other_day, "manual") is None
+    )
+    still = integration_session.scalars(
+        select(PriceChange).where(PriceChange.asset_id == asset_id)
+    ).all()
+    assert len(still) == 3
+
+
+def test_manual_rate_records_a_change_for_the_pair(
+    integration_session: Session, currency_codes: CurrencyCodes
+) -> None:
+    from app.modules.assets.models import PriceChange
+
+    first = Currency(code=currency_codes.new(), exchange_rate=Decimal("1"))
+    second = Currency(code=currency_codes.new(), exchange_rate=Decimal("1"))
+    integration_session.add_all([first, second])
+    integration_session.flush()
+    fx = assets_wiring.build_fx_rate_service(integration_session)
+    day = YESTERDAY - timedelta(days=2)
+
+    fx.set_manual_rate(first.id, second.id, day, Decimal("4.2"))
+
+    [change] = integration_session.scalars(
+        select(PriceChange).where(PriceChange.from_currency_id == first.id)
+    ).all()
+    assert (change.kind, change.to_currency_id, change.changed_from) == (
+        "fx",
+        second.id,
+        day,
+    )
+    assert change.asset_id is None
+    assert assets_wiring.build_price_change_service(
+        integration_session
+    ).latest_id() >= (change.id)

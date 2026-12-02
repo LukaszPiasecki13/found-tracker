@@ -62,3 +62,7 @@ Nowy dzień nie unieważnia; przebieg dopisuje brakujące dni.
 ## Otwarte
 
 - Mapowanie zmiany kursu na Portfele (para → Portfele z walutą w parze) — test E2.5.
+
+## Notatki
+
+- Rozszerzony przez [ADR-0025](0025-serie-wykresow-w-snapshotach-dziennych.md) (`Proposed`): dodatkowe serie w `portfolios_daily`, wersja serii, odczyt wykresów z zapisu oraz pkt 4 (korekty cen i kursów: `assets_price_change`, `portfolios_market_cursor`) z jedną nazwaną różnicą — przebudowa osobno od oznaczania. Decyzje powyżej bez zmian.

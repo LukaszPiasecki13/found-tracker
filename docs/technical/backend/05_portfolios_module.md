@@ -16,8 +16,9 @@ Serce aplikacji: portfele, pozycje, operacje (kupno, sprzedaż, wpłata, wypłat
 
 | Tabela | Encja | Kluczowe pola |
 |---|---|---|
-| `portfolios_portfolio` | `Portfolio` | `owner_id`, `name` (unikalna per właściciel), `base_currency_id`, `cash_balance` `(18,3)`, `total_deposited` `(18,3)`, `dirty_from?` (data, od której wiersze `portfolios_daily` są nieaktualne), `is_active` |
-| `portfolios_daily` | `PortfolioDaily` | pochodna Operacji i cen ([ADR-0016](../adr/0016-snapshoty-dzienne-i-przebudowa.md)): PK `(portfolio_id, day)`, `value`, `cash`, `inflow`, `outflow` `(18,3)`, `r_day`, `twr_index` `(24,12)` — [§6.1](#61-zwrot-portfela-twr-i-snapshoty-dzienne) |
+| `portfolios_portfolio` | `Portfolio` | `owner_id`, `name` (unikalna per właściciel), `base_currency_id`, `cash_balance` `(18,3)`, `total_deposited` `(18,3)`, `dirty_from?` (data, od której wiersze `portfolios_daily` są nieaktualne), `series_version` (`SmallInteger`, wersja zapisanych serii wykresów; 0 = do przeliczenia, [ADR-0025](../adr/0025-serie-wykresow-w-snapshotach-dziennych.md)), `is_active` |
+| `portfolios_daily` | `PortfolioDaily` | pochodna Operacji i cen ([ADR-0016](../adr/0016-snapshoty-dzienne-i-przebudowa.md)): PK `(portfolio_id, day)`, `value`, `cash`, `inflow`, `outflow` `(18,3)`, `r_day`, `twr_index` `(24,12)`; serie wykresów (nullable, `(24,12)`, w walucie Portfela, narastająco): `holdings_value` (wartość walorów bez gotówki), `net_deposits`, `transaction_cost`, `dividend_income` — [§6.1](#61-zwrot-portfela-twr-i-snapshoty-dzienne) |
+| `portfolios_market_cursor` | `MarketCursor` | jeden wiersz (`id = 1`): `last_change_id` — dokąd Portfele przeczytały dziennik korekt `assets_price_change` ([`04_assets_module.md`](./04_assets_module.md)) |
 | `portfolios_position` | `Position` | `portfolio_id`, `asset_id` (unikalna para), `quantity` `(18,9)`, `average_buy_price` `(18,9)` i `average_fx_rate` `(18,9)` (średnie ruchome, tylko informacyjnie), `cost_basis` i `cost_basis_in_portfolio` `(24,9)` (koszt pozostały w partiach: w walucie waloru i portfela; `NULL` w wierszu sprzed partii), `total_fees` `(18,2)`, `total_dividends` `(18,2)`, `opened_at` |
 | `portfolios_lot` | `Lot` | pochodna ([ADR biz. 0002](../../business/adr/0002-koszt-nabycia-partie-fifo.md)): partia = zakup; `open_operation_id` (unikalny, `ON DELETE CASCADE`), `quantity_open`, `quantity_remaining`, `unit_cost` (cena + prowizja zakupu na sztukę, w walucie waloru), `fx_rate` (kurs brokera z dnia zakupu) |
 | `portfolios_lot_consumption` | `LotConsumption` | pochodna: wycinek partii zużyty przez sprzedaż (`lot_id`, `close_operation_id`, `quantity`, koszt i wpływ w walucie waloru i portfela) — z niego zysk zrealizowany |
@@ -45,7 +46,8 @@ Wszystkie wymagają zalogowanego użytkownika (`get_current_user`) i działają 
 | `POST /portfolios/operations` | 201, `OperationResponse` |
 | `PUT`/`PATCH /portfolios/operations/{id}` | `OperationResponse`; zmienia `quantity`, `price`, `amount`, `fee`, `fx_rate`, `notes`, `operation_date` (typ i walor są stałe; jawny `null` = „bez zmian”, poza `notes`) |
 | `DELETE /portfolios/operations/{id}` | 204 |
-| `GET /portfolios/portfolio-vectors?portfolioName=&startDate=&endDate=&interval=&vectors=` | `PortfolioVectorsResponse` (§6) |
+| `GET /portfolios/portfolio-vectors?portfolioName=&startDate=&endDate=&interval=&vectors=` | `PortfolioVectorsResponse` (§6); nazwa, która nie jest portfelem użytkownika (też cudzym) → 404 `PORTFOLIO_NOT_FOUND`; istniejący portfel bez operacji → `{}`; bez nazwy — wszystkie portfele, jak dotąd |
+| `GET /portfolios/account-vectors?startDate=&endDate=&interval=&vectors=` | `PortfolioVectorsResponse` — portfele zsumowane w walucie konta (§6) |
 
 Kwoty w JSON są liczbami (`core.schemas.DecimalNumber`). Schematy żądań mają `extra="forbid"` i sprawdzają tylko kształt (typy, długości, pojemność kolumn `Numeric`); znaki i relacje pól sprawdza domena — w jednym miejscu.
 
@@ -109,7 +111,9 @@ Serwisy odczytowe zwracają DTO (`PortfolioSummaryResponse`, `PortfolioDetailRes
 
 ## 6. Metryki (wektory)
 
-`MetricsService.portfolio_vectors(owner_id, query)` w `services/metrics.py` (wariant (a) ADR-0005: `numpy` w serwisie). Arytmetyka jest rozdzielona: `vectors.py` (`VectorCalculator`, rejestr `VECTORS`), `operation_flows.py` (co jedna operacja zmienia w sumach narastających), `vector_requests.py` (parsowanie żądania i serializacja), `series.py` (typ wektora, wypełnianie luk), `benchmarks.py` (wektory indeksów, ADR-0023; nazwy → tickery w `assets.constants.BENCHMARK_KEYS`). Pierwsze żądanie dnia (UTC) `GET /portfolios`, `portfolio-vectors`, `account-vectors` i `GET /portfolios/positions` startuje dzienne odświeżanie rynku i przebudowę snapshotów w tle (`portfolios.dependencies.start_daily_refresh` → `portfolios.entrypoints.daily_refresh`). Zapisana historia kursów pary wykresu, która nie sięga początku zakresu, jest dociągana i zapisywana (`MarketDataService.backfill_fx_history`), a nie czytana z dostawcy przy każdym żądaniu ([ADR-0024](../adr/0024-dane-rynkowe-poza-zadaniem-nbp-batch-cache.md)). Historia cen przez port `PriceHistoryProvider` (`close_history(ticker, start, end)` z `end` wyłącznym, `current_price(ticker)`), zdefiniowany w tym pliku; `assets.MarketDataService` spełnia go strukturalnie (składa `wiring.py`). Kwoty sumowane jako `Decimal`, na `float` zamieniane przy wpisie do wektora (ADR-0010).
+`MetricsService.portfolio_vectors(owner_id, query)` w `services/metrics.py` (wariant (a) ADR-0005: `numpy` w serwisie) zwraca `VectorsOutcome(response, needs_rebuild)`.
+
+**Skąd liczby ([ADR-0025](../adr/0025-serie-wykresow-w-snapshotach-dziennych.md)).** Dla portfela podanego z nazwy i dla konta klucze, które da się złożyć z zapisanych serii (`stored_vectors.STORED_VECTOR_KEYS`: `net_deposits_vector`, `transaction_cost_vector`, `profit_vector`, `dividend_income_vector`, `free_cash_vector`, `pocket_value_vector`/`portfolio_value_vector`, `twr_index_vector`, `drawdown_vector`, `xirr_vector`), czyta się z `portfolios_daily` (`StoredSeriesReader` → `StoredVectors`, bez numpy-arytmetyki cen i bez dostawcy), jeśli wiersze są aktualne; dzisiejszy dzień to jeden dzień zbudowany z ostatnich zapisanych notowań i kursów. Reszta (`assets`, `asset_classes`, `benchmarks`) i każde żądanie, któremu wiersze nie wystarczą (nieaktualne, luka w danych, brak kursu), idzie do `VectorCalculator` jak dotąd. Gdy przyczyną są nieaktualne wiersze (`StoredSeriesUnavailable.reason == "stale_rows"`), `api/metrics.py` planuje w tle `refresh_snapshots` jak `GET /portfolios`. Świeżość: wersja serii aktualna, `dirty_from` brak lub dziś, wiersze do wczoraj, brak nieprzetworzonych korekt cen, brak `NULL` w serii. Arytmetyka jest rozdzielona: `vectors.py` (`VectorCalculator`, rejestr `VECTORS`), `operation_flows.py` (co jedna operacja zmienia w sumach narastających), `vector_requests.py` (parsowanie żądania i serializacja), `series.py` (typ wektora, wypełnianie luk), `stored_vectors.py`/`stored_series.py`/`stored_rates.py` (odczyt z zapisu), `account_parts.py` (wektory Portfela w walucie konta i sumowanie), `benchmarks.py` (wektory indeksów, ADR-0023; nazwy → tickery w `assets.constants.BENCHMARK_KEYS`). Pierwsze żądanie dnia (UTC) `GET /portfolios`, `portfolio-vectors`, `account-vectors` i `GET /portfolios/positions` startuje dzienne odświeżanie rynku i przebudowę snapshotów w tle (`portfolios.dependencies.start_daily_refresh` → `portfolios.entrypoints.daily_refresh`). Zapisana historia kursów pary wykresu, która nie sięga początku zakresu, jest dociągana i zapisywana (`MarketDataService.backfill_fx_history`), a nie czytana z dostawcy przy każdym żądaniu ([ADR-0024](../adr/0024-dane-rynkowe-poza-zadaniem-nbp-batch-cache.md)). Historia cen przez port `PriceHistoryProvider` (`close_history(ticker, start, end)` z `end` wyłącznym, `current_price(ticker)`), zdefiniowany w tym pliku; `assets.MarketDataService` spełnia go strukturalnie (składa `wiring.py`). Kwoty sumowane jako `Decimal`, na `float` zamieniane przy wpisie do wektora (ADR-0010).
 
 - **Odczyty na żądanie.** `services/market_reads.py` opakowuje serwisy `assets` w cache na czas jednego wywołania: `CachedPrices` (serie cen, `find_close`, `prefetch` przez `PriceService.series_many`, `prefetch_quotes` przez `latest_quotes`), `CachedFxRates` (historia i kurs pary), `CachedMarketData` (backfill i bieżąca cena/kurs; po backfillu unieważnia wpisy dotkniętych aktywów i par). `VectorCalculator` i `benchmarks.py` zależą od protokołów `PriceReads`/`FxReads`/`MarketCalls`, nie od klas `assets`. `AccountMetricsService.account_vectors` tworzy nakładki lokalnie, raz na wywołanie, i ładuje serie wszystkich handlowanych aktywów jednym zapytaniem w oknie z `series.closes_window` (to samo okno czyta `VectorCalculator._read_closes`), więc ticker i para walut trzymane w kilku portfelach są odczytane raz, a liczba zapytań nie rośnie z liczbą portfeli. Nakładki powstają w metodach serwisów, nie w `wiring.py` (nie mają zależności z zewnątrz i nie mogą przeżyć żądania). `PriceService.series(fill="forward")` czyta tylko wiersze od ostatniego dnia nie późniejszego niż `from_date` (`PriceRepository.list_for_assets`), nie całą historię.
 - Parametry (nazwy z frontendu): `portfolioName` (brak = wszystkie portfele użytkownika), `startDate`/`endDate` (`YYYY-MM-DD`), `interval` (tylko `1d`), `vectors` (lista JSON nazw; pusta = wszystkie). Bez operacji → `{}` (przed walidacją parametrów). Kolejność kontroli: `vectors` → daty → zakres → interwał.
@@ -133,7 +137,11 @@ Dane dzienne trzyma `portfolios_daily` — pochodna Operacji i cen, nie źródł
 
 Walor, którego dostawca w ogóle nie zna (ticker z importu bez notowań w Yahoo), jest wyceniany po **cenie ostatniej transakcji** (w jednostkach danego dnia, splity ją dzielą) — to przybliżenie, więc `return_method` = `daily_pp_v1+last_trade`. Gdy taki walor jest nadal w portfelu, zwrotu nie podajemy (dzisiejsza wartość nie zgadzałaby się z wyceną po ostatniej transakcji).
 
-Gdy zwrotu nie da się podać, pole jest `null` (UI: „—”), a nic się nie zapisuje: brak operacji lub bieżącej wyceny, walor w innej walucie niż bazowa portfela (brak historycznych kursów FX), luka w zamknięciach waloru, który ma notowania, awaria dostawcy. Poza zakresem (ADR-0016): `portfolios_position_daily`, `stale`, unieważnianie po korekcie cen wstecz (`assets_price_change`), XIRR.
+Gdy zwrotu nie da się podać, pole jest `null` (UI: „—”), a nic się nie zapisuje: brak operacji lub bieżącej wyceny, walor w innej walucie niż bazowa portfela (brak historycznych kursów FX), luka w zamknięciach waloru, który ma notowania, awaria dostawcy. Poza zakresem (ADR-0016): `portfolios_position_daily`, `stale`.
+
+**Serie wykresów w snapshotach.** Ta sama przebudowa (`SnapshotService._rebuild`) zapisuje obok wierszy karty cztery serie (`DailySeriesWriter` w `services/daily_series.py`, reguły w `domain/series.py`): wejścia (zamknięcia, dzienne kursy) są wypełniane jak w `VectorCalculator`; brak ceny lub kursu waloru = `NULL` wartości walorów tego dnia, wiersz karty zapisuje się mimo to, wersja serii zostaje 0, a Portfel jest zapamiętany w `_SERIES_GAPS` do końca dnia. Portfel z `series_version` niższą niż `SERIES_VERSION` jest przebudowywany w całości (`_rebuild(full=True)`) — tak migracja `portfolio_series` „przelicza” istniejące Portfele leniwie, przy pierwszym wejściu dnia.
+
+**Korekty cen i kursów.** `PriceService.set_manual_price`/`delete_manual_price` i `FxRateService.set_manual_rate` zapisują wiersz do `assets_price_change` w swojej transakcji; `MarketChangeService.rebuild_dirty` (wołany na początku `refresh_snapshots`) czyta je przez `PriceChangeService`, ustawia `dirty_from = min(dirty_from, changed_from)` Portfelom z walorem (cena) albo z walutą bazową pary i walorem w drugiej walucie (kurs) i przesuwa kursor (`portfolios_market_cursor`, zmiany młodsze niż 3 s czekają). Korekta historii dostawcy (późne zamknięcia, poprawki Yahoo) nie unieważnia zapisu.
 
 ## 7. Serwisy (API publiczne)
 
@@ -143,8 +151,12 @@ Gdy zwrotu nie da się podać, pole jest `null` (UI: „—”), a nic się nie 
 | `PositionService(portfolio_service, position_repo, market_data, valuator, fx_map_builder)` | `list_valued(owner_id, portfolio_name)` |
 | `OperationService(portfolio_repo, position_repo, operation_repo, asset_service, ledger)` | `list_operations(owner_id, portfolio_name=None)`, `record(data, owner_id)`, `update(operation_id, data, owner_id)`, `delete(operation_id, owner_id)` — orkiestrator operacji wielomodułowej; dla importu rdzenie bez commitu `record_many_core`, `revert_import_batch_core` oraz `preview_state`, `existing_external_refs` |
 | `ImportService(import_repo, operation_service, asset_service, portfolio_service, parsers)` | `list_batches`, `get_detail`, `upload`, `confirm`, `revert` — [`07_import.md`](./07_import.md) |
-| `MetricsService(operation_repo, prices)` | `portfolio_vectors(owner_id, query)` |
-| `SnapshotService(portfolio_repo, daily_repo, operation_repo, price_service, market_data, builder)` | `twr(portfolio, current_value)` — zwrot TWR z bazy; `refresh(portfolio)`, `refresh_stale(owner_id)` — przebudowa `portfolios_daily` w tle ([§6.1](#61-zwrot-portfela-twr-i-snapshoty-dzienne)) |
+| `MetricsService(operation_repo, market_data, prices, fx_rates, asset_service, portfolio_repo, reader)` | `portfolio_vectors(owner_id, query) -> VectorsOutcome` |
+| `AccountMetricsService(operation_repo, currencies, market_data, prices, fx_rates, portfolio_repo, reader)` | `account_vectors(owner_id, query, base_currency_id) -> VectorsOutcome` |
+| `StoredSeriesReader(daily_repo, operation_repo, prices, fx_rates, changes)` | `read(portfolios, start, end)` — wektory z zapisu albo `StoredSeriesUnavailable(reason)` |
+| `MarketChangeService(cursor_repo, portfolio_repo, operation_repo, changes)` | `rebuild_dirty(batch_size)`, `has_pending()` |
+| `DailySeriesWriter(daily_repo, operation_repo, rows, market_data)` | `prepare(portfolio, start, end)` (przed blokadą), `store_rows(...)`, `settle(...)` |
+| `SnapshotService(portfolio_repo, daily_repo, operation_repo, price_service, market_data, builder, series)` | `twr(portfolio, current_value)` — zwrot TWR z bazy; `refresh(portfolio)`, `refresh_stale(owner_id)` — przebudowa `portfolios_daily` w tle ([§6.1](#61-zwrot-portfela-twr-i-snapshoty-dzienne)) |
 
 Zależności zewnętrzne: `assets` (`CurrencyService`, `AssetService`, `MarketDataService`) wyłącznie przez serwisy składane `assets_wiring.build_*` ([ADR-0006](../adr/0006-cross-module-wylacznie-przez-serwisy.md)); `core_data` tylko przez `get_current_user`.
 
@@ -153,12 +165,12 @@ Zależności zewnętrzne: `assets` (`CurrencyService`, `AssetService`, `MarketDa
 ```text
 portfolios/
 ├─ api/{portfolios,positions,operations,metrics,fx_rates}.py   # __init__.py: wspólny `router` dla main.py
-├─ services/{portfolios,positions,operations,metrics,account_metrics,vectors,operation_flows,vector_requests,series,benchmarks,market_reads,fx,snapshots}.py
+├─ services/{portfolios,positions,operations,metrics,account_metrics,account_parts,vectors,operation_flows,vector_requests,series,benchmarks,market_reads,fx,snapshots,daily_series,portfolio_history,market_changes,stored_vectors,stored_series,stored_rates}.py
 │          {imports,import_preparation,import_mapping,import_reconciliation}.py
-├─ domain/{enums,errors,protocols,ledger,valuation,snapshots}.py # + __init__.py z __all__
-├─ repositories/{portfolios,positions,operations,daily}.py
+├─ domain/{enums,errors,protocols,ledger,valuation,snapshots,series}.py # + __init__.py z __all__
+├─ repositories/{portfolios,positions,operations,daily,market_cursor}.py
 ├─ schemas/{portfolios,positions,operations,metrics,fx_rates}.py
-├─ models/{portfolio,position,operation,portfolio_daily}.py
+├─ models/{portfolio,position,operation,portfolio_daily,market_cursor}.py
 ├─ exceptions.py  dependencies.py  wiring.py
 └─ tests/unit/        # domena (w tym parytet z Django), serwisy, API, wiring, czystość domain/
    tests/integration/ # pełny przepływ HTTP + baza, repozytoria na PostgreSQL
@@ -194,5 +206,25 @@ Testy parytetu (`tests/unit/test_ledger_parity.py`) odtwarzają scenariusze test
 | Kurs waluty = heurystyka (`exchange_rate` ≠ 1 lub USD), kursy bez historii; kurs jest zawsze „USD za jednostkę” — `FxMapBuilder` ignoruje `Currency.base_currency_id`, więc ręczny kurs względem innej bazy zepsuje wycenę do następnego odświeżenia; `CURRENCY_NOT_FOUND` ma tu dwa statusy (400 w ciele operacji, 404 w `GET /portfolios/fx-rate`) | tabela kursów z historią i źródłem ([ADR-0015](../adr/0015-historia-cen-i-kursow.md)) | E1.1 |
 | Odświeżanie kursów/cen | synchronicznie w `POST /portfolios/positions/refresh` | entrypoint + harmonogram ([`04_assets_module.md`](./04_assets_module.md)) | — (poza planem) |
 | Backfill historii cen i kursów w ścieżce żądania wykresu (`vectors.py`, `benchmarks.py`) | zostaje; żądanie może czekać na dostawcę ([ADR-0024](../adr/0024-dane-rynkowe-poza-zadaniem-nbp-batch-cache.md)) | historia dociągana poza żądaniem | — (otwarte) |
+| Wykresy i konto z `portfolios_daily` ([ADR-0025](../adr/0025-serie-wykresow-w-snapshotach-dziennych.md)) | wdrożone: zapisane serie, odczyt ze ścieżką zapasową `VectorCalculator`, korekty cen i kursów | — | — (ADR `Proposed`) |
 | Gęstość próbek wykresów (downsampling) | pełna dzienna siatka | decyzja po ponownym pomiarze czasów żądań | — (otwarte) |
 | `mypy` | nieuruchamiany | `mypy app` zielone | R-10 |
+
+## 11. Analiza: co jeszcze upraszcza zapisany snapshot dzienny
+
+Mechanizm (dane dni zamkniętych liczone raz, zapisane w `portfolios_daily`, odczyt bez liczenia — [ADR-0025](../adr/0025-serie-wykresow-w-snapshotach-dziennych.md)) wobec innych analiz i wykresów aplikacji:
+
+| # | Analiza / wykres | Stan | Uwagi |
+|---|---|---|---|
+| 1 | `portfolio-vectors`: wartość, wpłaty netto, wolna gotówka, zysk/strata, saldo kosztów, dywidendy | **objęte** (częściowo) | z zapisu; `assets`, `asset_classes` (stosy po walorze i klasie) nadal z kalkulatora — wymagałyby `portfolios_position_daily` |
+| 2 | „Aktywa — stos”, „Klasy aktywów — stos” | nieobjęte | najcięższe (ilość × cena × kurs per walor i dzień); osobne zadanie z tabelą pozycji dziennych |
+| 3 | `account-vectors` | **objęte** | suma zapisanych serii po kursie konta z zapisanej historii; `asset_classes` z kalkulatora |
+| 4 | Porównanie Portfeli (`ComparisonChartsView`, N żądań `portfolio-vectors`) | **objęte** | każde żądanie z nazwą Portfela czyta zapis |
+| 5 | `twr_index_vector`, `drawdown_vector`, `xirr_vector` | **objęte** | liczone z zapisanych serii tymi samymi funkcjami `performance.py`; nie zapisywane (zależą od początku zakresu) |
+| 6 | `GET /portfolios/positions`, „Alokacja aktywów” (pie z pozycji) | bez zmian | tabela pozycji jest już czystym odczytem bazy (`asset.current_price` z odświeżania w tle); okno Portfela pokazuje strukturę z tych samych danych |
+| 7 | `GET /portfolios/currency-split` | nieobjęte | bieżący stan; zysk z cache dziennego niewielki |
+| 8 | `GET /portfolios`, Dashboard | bez zmian | TWR już z bazy (karta); wartość z bieżącej wyceny pozycji |
+| 9 | Benchmarki ([ADR-0023](../adr/0023-benchmark-jako-asset-index.md)) | nieobjęte | zależne od zakresu (normalizacja do 1.0); seria indeksu jest już w `assets_price` |
+| 10 | Front: `usePositions` → unieważnianie `pocket-vectors`, `queryPersistence` | bez zmian | cykl zostaje; odpowiedzi wykresów nadal trzymane w `localStorage` ≤ 24 h |
+
+Poza tym: rozbieżność wykresu z księgą dla kuponów obligacji (wektor nie dolicza ich do gotówki i zysku) pozostaje otwarta, a zakładka wykresów żąda wszystkich wektorów jednym zapytaniem, więc `assets`/`asset_classes`/`benchmarks` nadal liczy kalkulator.

@@ -9,6 +9,7 @@ from app.modules.assets.services import (
 )
 from app.modules.portfolios import wiring
 from app.modules.portfolios.domain import (
+    DailySeriesBuilder,
     DailySnapshotBuilder,
     PortfolioLedger,
     PortfolioValuator,
@@ -20,8 +21,14 @@ from app.modules.portfolios.services import (
     PortfolioService,
     PositionService,
 )
+from app.modules.portfolios.services.daily_series import (
+    DailySeriesWriter,
+    SeriesRowsBuilder,
+)
 from app.modules.portfolios.services.imports import ImportService
+from app.modules.portfolios.services.market_changes import MarketChangeService
 from app.modules.portfolios.services.snapshots import SnapshotService
+from app.modules.portfolios.services.stored_series import StoredSeriesReader
 
 
 def test_builders_assemble_every_service_on_one_session() -> None:
@@ -92,3 +99,41 @@ def test_the_return_is_computed_by_a_snapshot_service_on_the_request_session() -
     assert isinstance(snapshots._market_data, MarketDataService)
     assert isinstance(snapshots._builder, DailySnapshotBuilder)
     assert isinstance(snapshots._builder._ledger, PortfolioLedger)
+    series = snapshots._series
+    assert isinstance(series, DailySeriesWriter)
+    assert series._daily.session is session
+    assert series._operations.session is session
+    assert isinstance(series._rows, SeriesRowsBuilder)
+    assert isinstance(series._rows._builder, DailySeriesBuilder)
+    assert isinstance(series._rows._prices, PriceService)
+    assert isinstance(series._market_data, MarketDataService)
+
+
+def test_the_vector_services_read_stored_rows_through_one_reader_graph() -> None:
+    session = MagicMock()
+
+    metrics = wiring.build_metrics_service(session)
+    account = wiring.build_account_metrics_service(session)
+
+    for service in (metrics, account):
+        assert isinstance(service._reader, StoredSeriesReader)
+        assert service._portfolio_repo is not None
+        assert service._portfolio_repo.session is session
+        reader = service._reader
+        assert reader._daily.session is session
+        assert reader._operations.session is session
+        assert isinstance(reader._prices, PriceService)
+        assert isinstance(reader._changes, MarketChangeService)
+        assert reader._changes._cursor.session is session
+        assert reader._changes._portfolios.session is session
+        assert reader._changes._operations.session is session
+        assert reader._changes._changes._changes.session is session
+
+
+def test_the_market_change_service_is_built_on_the_session() -> None:
+    session = MagicMock()
+
+    service = wiring.build_market_change_service(session)
+
+    assert isinstance(service, MarketChangeService)
+    assert service._cursor.session is session

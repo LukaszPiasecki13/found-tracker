@@ -45,7 +45,7 @@ Wiedza dzieli się na **warstwy według roli**. Przy sprzeczności wygrywa warst
 
 ## ADR-y techniczne
 
-Numeracja w `docs/technical/adr/`, niezależna od biznesowych. Status ADR-a żyje w front-matterze (`status:`). ADR-y 0013–0017 i 0019–0020 mają status **Accepted**; 0018 (import), 0021, 0022, 0024 oraz 0001–0012 są `Proposed` — status zmienia człowiek.
+Numeracja w `docs/technical/adr/`, niezależna od biznesowych. Status ADR-a żyje w front-matterze (`status:`). ADR-y 0013–0017 i 0019–0020 mają status **Accepted**; 0018 (import), 0021, 0022, 0024, 0025 oraz 0001–0012 są `Proposed` — status zmienia człowiek.
 
 | Dokument | Decyzja |
 |---|---|
@@ -73,6 +73,7 @@ Numeracja w `docs/technical/adr/`, niezależna od biznesowych. Status ADR-a żyj
 | [`0022`](./technical/adr/0022-tickery-i-wycena-bez-notowan.md) | Tickery zostają jak przychodzą z importu; walor bez notowań wyceniany po cenach transakcji; odstępstwo od 0015 czasowe (propozycja) |
 | [`0023`](./technical/adr/0023-benchmark-jako-asset-index.md) | Benchmark jako Asset z `asset_type="index"`, pełne reużycie pipeline'u cen, brak migracji (propozycja) |
 | [`0024`](./technical/adr/0024-dane-rynkowe-poza-zadaniem-nbp-batch-cache.md) | Żądanie nie czeka na dostawcę: przebudowa snapshotów i backfill w tle, kursy z NBP + fallback Yahoo, zbiorcze pobieranie i cache, cache zapytań we froncie (propozycja) |
+| [`0025`](./technical/adr/0025-serie-wykresow-w-snapshotach-dziennych.md) | Serie wykresów (wartość walorów, wpłaty, koszt, dywidendy) w `portfolios_daily`; wykresy Portfela i konta czytają zapis, kalkulator jako ścieżka zapasowa; korekty cen i kursów przez `assets_price_change` (rozszerza 0016, propozycja) |
 
 ## L2 — Kontrakty
 

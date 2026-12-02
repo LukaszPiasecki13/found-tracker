@@ -6,6 +6,7 @@ from app.modules.assets.models.bond_terms import BondTerms
 from app.modules.assets.models.currencies import Currency
 from app.modules.assets.models.fx_rates import FxRate
 from app.modules.assets.models.job_runs import JobRun
+from app.modules.assets.models.price_change import PriceChange
 from app.modules.assets.models.prices import AssetPrice
 
 __all__ = [
@@ -16,4 +17,5 @@ __all__ = [
     "Currency",
     "FxRate",
     "JobRun",
+    "PriceChange",
 ]

@@ -16,9 +16,13 @@ valued at their average until their portfolio is rebuilt. Idempotent.
 import logging
 from threading import Lock
 
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
 from app.core.dependencies import SessionScope, session_scope
 from app.modules.assets import entrypoints as assets_entrypoints
 from app.modules.portfolios.wiring import (
+    build_market_change_service,
     build_operation_service,
     build_snapshot_service,
 )
@@ -41,7 +45,10 @@ def refresh_snapshots(
     """Rebuild the stale daily rows of `owner_id`'s portfolios (every owner's when
     `None`), storing the provider's closes of the days built first; returns how
     many portfolios are current afterwards, `None` when a rebuild for the same
-    owner is already running (it will go round again, so the request is not lost)."""
+    owner is already running (it will go round again, so the request is not lost).
+
+    Manual price and rate corrections are turned into stale marks first
+    (ADR-0016 item 4); a failure there is logged and the rebuild goes on."""
     with _lock:
         if owner_id in _running:
             _again.add(owner_id)
@@ -50,6 +57,7 @@ def refresh_snapshots(
     try:
         while True:
             with scope() as session:
+                _mark_market_changes(session)
                 current = build_snapshot_service(session).refresh_stale(owner_id)
             with _lock:
                 if owner_id not in _again:
@@ -59,6 +67,13 @@ def refresh_snapshots(
         with _lock:
             _running.discard(owner_id)
             _again.discard(owner_id)
+
+
+def _mark_market_changes(session: Session) -> None:
+    try:
+        build_market_change_service(session).rebuild_dirty()
+    except SQLAlchemyError:
+        logger.warning("Market changes not turned into marks", exc_info=True)
 
 
 def daily_refresh(scope: SessionScope = session_scope) -> None:

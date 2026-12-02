@@ -33,6 +33,7 @@ from app.modules.assets.models.currencies import Currency
 from app.modules.assets.models.fx_rates import FxRate
 from app.modules.assets.repositories.currencies import CurrencyRepository
 from app.modules.assets.repositories.fx_rates import FxRateRepository
+from app.modules.assets.repositories.price_changes import PriceChangeRepository
 
 type Via = Literal["identity", "direct", "inverse"]
 
@@ -66,10 +67,12 @@ class FxRateService:
         self,
         fx_repository: FxRateRepository,
         currency_repository: CurrencyRepository,
+        change_repository: PriceChangeRepository,
         today: Callable[[], date] = utc_today,
     ) -> None:
         self._rates = fx_repository
         self._currencies = currency_repository
+        self._changes = change_repository
         self._today = today
 
     # --- Reads ---
@@ -154,7 +157,8 @@ class FxRateService:
         self, from_currency_id: int, to_currency_id: int, rate_date: date, rate: Decimal
     ) -> FxRate:
         """Record (or replace) the manual rate of `rate_date`; it wins over a
-        provider on the same day. Raises UnknownCurrencyError, FutureDateError."""
+        provider on the same day; the change is logged in the same transaction
+        (ADR-0016 item 4). Raises UnknownCurrencyError, FutureDateError."""
         with self._rates.transaction():
             source_currency = self._require(from_currency_id)
             target_currency = self._require(to_currency_id)
@@ -167,6 +171,7 @@ class FxRateService:
                 rate=rate,
                 source=SOURCE_MANUAL,
             )
+            self._changes.add_rate(source_currency.id, target_currency.id, rate_date)
             self.sync_cached_rate(source_currency)
             self.sync_cached_rate(target_currency)
             return row

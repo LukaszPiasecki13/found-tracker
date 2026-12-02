@@ -21,7 +21,7 @@ unreliable - a missing close, a provider failure - gives no return at all
 import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -33,12 +33,12 @@ from app.modules.assets.models import Asset
 from app.modules.assets.services.market_data import MarketDataService
 from app.modules.assets.services.prices import PriceQuote, PriceService
 from app.modules.portfolios.domain import (
+    SERIES_VERSION,
     TWR_METHOD,
     Closes,
     DailyRow,
     DailySnapshotBuilder,
     DatedOperation,
-    OperationInput,
     PortfolioDomainError,
     external_flow,
     return_pct,
@@ -48,7 +48,16 @@ from app.modules.portfolios.models import Operation, Portfolio, PortfolioDaily
 from app.modules.portfolios.repositories.daily import DailyRepository
 from app.modules.portfolios.repositories.operations import OperationRepository
 from app.modules.portfolios.repositories.portfolios import PortfolioRepository
+from app.modules.portfolios.services.daily_series import (
+    DailySeriesWriter,
+    needs_full_rebuild,
+)
 from app.modules.portfolios.services.market_reads import CachedPrices, PriceReads
+from app.modules.portfolios.services.portfolio_history import (
+    assets_of,
+    dated_operations,
+    foreign_assets,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -59,13 +68,6 @@ _ONE_DAY = timedelta(days=1)
 # `PriceService.series` caps one forward-filled series; a cold build of a very old
 # portfolio is cut into windows of this many days.
 _WINDOW_DAYS = 3000
-
-
-def operation_day(moment: datetime) -> date:
-    """The calendar day (UTC) an operation lands on."""
-    if moment.tzinfo is None:
-        return moment.date()
-    return moment.astimezone(UTC).date()
 
 
 def _row(stored: PortfolioDaily) -> DailyRow:
@@ -119,6 +121,12 @@ class _HistoryMissingError(Exception):
 _UNFILLABLE: dict[int, date] = {}
 
 
+def unfillable_day(portfolio_id: int) -> date | None:
+    """The day a background rebuild found a gap in the portfolio's closes that the
+    provider could not fill, if any."""
+    return _UNFILLABLE.get(portfolio_id)
+
+
 class SnapshotService:
     """Daily rows and the return of the owner's portfolios.
 
@@ -134,6 +142,7 @@ class SnapshotService:
         price_service: PriceService,
         market_data: MarketDataService,
         builder: DailySnapshotBuilder,
+        series: DailySeriesWriter,
         today: Callable[[], date] = utc_today,
     ) -> None:
         self._portfolios = portfolio_repo
@@ -142,6 +151,7 @@ class SnapshotService:
         self._prices = price_service
         self._market_data = market_data
         self._builder = builder
+        self._series = series
         self._today = today
 
     def twr(
@@ -203,7 +213,7 @@ class SnapshotService:
             if not operations:
                 results[portfolio.id] = None
                 continue
-            own = {a.id: quotes[a.id] for a in _assets_of(operations) if a.id in quotes}
+            own = {a.id: quotes[a.id] for a in assets_of(operations) if a.id in quotes}
             results[portfolio.id] = self._twr_from(
                 portfolio, value, operations, reads, own
             )
@@ -226,7 +236,7 @@ class SnapshotService:
         reads, of all `portfolios`, in a fixed number of queries."""
         ids = [portfolio.id for portfolio in portfolios]
         history = self._operations.list_by_portfolios(ids)
-        assets = {a.id: a for ops in history.values() for a in _assets_of(ops)}
+        assets = {a.id: a for ops in history.values() for a in assets_of(ops)}
         quotes = self._prices.latest_quotes(list(assets.values())) if assets else {}
         latest = self._daily.last_rows(ids)
         dirty = {p.id: p.dirty_from for p in portfolios if p.dirty_from is not None}
@@ -235,9 +245,9 @@ class SnapshotService:
         today = self._today()
         needs_today: dict[int, Asset] = {}
         for portfolio in portfolios:
-            own = _assets_of(history[portfolio.id])
+            own = assets_of(history[portfolio.id])
             priceless = any(a.id not in quotes for a in own)
-            if priceless or _foreign(portfolio, own):
+            if priceless or foreign_assets(portfolio, own):
                 needs_today.update({a.id: a for a in own})
         if needs_today:
             prices.prefetch(
@@ -267,9 +277,9 @@ class SnapshotService:
     ) -> TwrResult | None:
         """The return of one portfolio from its loaded `history`; `quotes` (of its
         assets) are read here when not given."""
-        assets = _assets_of(history)
-        foreign = _foreign(portfolio, assets)
-        dated = _dated(history)
+        assets = assets_of(history)
+        foreign = foreign_assets(portfolio, assets)
+        dated = dated_operations(history)
         today = self._today()
         try:
             # A failed statement (the database's statement timeout, a lock) must
@@ -314,15 +324,22 @@ class SnapshotService:
         history = self._operations.list_by_portfolio(portfolio.id)
         if not history:
             return True
-        assets = _assets_of(history)
-        foreign = _foreign(portfolio, assets)
-        first_day = _dated(history)[0].day
+        assets = assets_of(history)
+        foreign = foreign_assets(portfolio, assets)
+        first_day = dated_operations(history)[0].day
         yesterday = self._today() - _ONE_DAY
         try:
             with self._daily.recover_on_db_error():
                 current = self._is_current(
                     portfolio, first_day, yesterday
-                ) or self._rebuild(portfolio, assets, foreign, first_day, yesterday)
+                ) or self._rebuild(
+                    portfolio,
+                    assets,
+                    foreign,
+                    first_day,
+                    yesterday,
+                    full=needs_full_rebuild(portfolio, self._today()),
+                )
         except PortfolioDomainError:
             _UNFILLABLE[portfolio.id] = self._today()
             logger.info(
@@ -444,8 +461,11 @@ class SnapshotService:
         last_row: Callable[[Portfolio], PortfolioDaily | None] | None = None,
     ) -> bool:
         """Whether the stored rows already reach yesterday and none is stale (a
-        portfolio whose first day is today has nothing to store yet)."""
+        portfolio whose first day is today has nothing to store yet), and their
+        series are not of an older version that is still to be rebuilt."""
         if portfolio.dirty_from is not None:
+            return False
+        if needs_full_rebuild(portfolio, self._today()):
             return False
         if first_day > yesterday:
             return True
@@ -463,18 +483,28 @@ class SnapshotService:
         foreign: set[int],
         first_day: date,
         yesterday: date,
+        *,
+        full: bool = False,
     ) -> bool:
-        """Store the days from the first stale one to yesterday. `False` when the
-        portfolio changed under us (the next read rebuilds); raises
-        MarketDataUnavailableError, PortfolioDomainError (a missing close, a
-        refused history)."""
-        kept = self._daily.last_row(portfolio.id, before=portfolio.dirty_from)
+        """Store the days from the first stale one to yesterday - with the chart
+        series of ADR-0025 - or, when `full`, every day from the portfolio's first
+        (the series are of an older version). `False` when the portfolio changed
+        under us (the next read rebuilds); raises MarketDataUnavailableError,
+        PortfolioDomainError (a missing close, a refused history)."""
+        kept = (
+            None
+            if full
+            else self._daily.last_row(portfolio.id, before=portfolio.dirty_from)
+        )
         first = kept.day + _ONE_DAY if kept is not None else first_day
-        if first <= yesterday and assets:
-            # Provider closes are fetched, and committed, before the row lock.
-            self._market_data.backfill_closes(
-                assets, first - _LOOKBACK, yesterday + _ONE_DAY
-            )
+        rates_unavailable = False
+        if first <= yesterday:
+            if assets:
+                # Provider closes are fetched, and committed, before the row lock.
+                self._market_data.backfill_closes(
+                    assets, first - _LOOKBACK, yesterday + _ONE_DAY
+                )
+            rates_unavailable = self._series.prepare(portfolio, first, yesterday)
         dirty_seen = portfolio.dirty_from
         with self._daily.transaction():
             self._portfolios.lock_owned(portfolio.id, portfolio.owner_id)
@@ -483,31 +513,29 @@ class SnapshotService:
                 # Someone rebuilt and cleared the mark meanwhile (current); or a
                 # write marked it (the next read rebuilds).
                 return fresh.dirty_from is None
+            if full and fresh.series_version >= SERIES_VERSION:
+                return fresh.dirty_from is None  # another process rebuilt in full
             history = self._operations.list_by_portfolio(portfolio.id)
-            dated = _dated(history)
-            kept = self._daily.last_row(portfolio.id, before=fresh.dirty_from)
+            dated = dated_operations(history)
+            kept = (
+                None
+                if full
+                else self._daily.last_row(portfolio.id, before=fresh.dirty_from)
+            )
             start = kept.day + _ONE_DAY if kept is not None else dated[0].day
             rows = self._build(
-                dated, _assets_of(history), foreign, start, yesterday, kept
+                dated, assets_of(history), foreign, start, yesterday, kept
             )
             # Stale rows start at `dirty_from`, which may lie before `start` when
             # nothing is left to build up to yesterday.
             stale = min(start, fresh.dirty_from or start)
             self._daily.delete_from(portfolio.id, stale)
-            self._daily.add_many(
-                PortfolioDaily(
-                    portfolio_id=portfolio.id,
-                    day=row.day,
-                    value=row.value,
-                    cash=row.cash,
-                    inflow=row.inflow,
-                    outflow=row.outflow,
-                    r_day=row.r_day,
-                    twr_index=row.twr_index,
-                )
-                for row in rows
+            series = self._series.build(
+                portfolio, history, start, yesterday, unavailable=rates_unavailable
             )
+            self._series.store_rows(portfolio.id, rows, series)
             fresh.dirty_from = None
+            self._series.settle(fresh, rows, series, full=full, today=self._today())
             self._portfolios.update(fresh)
         return True
 
@@ -557,27 +585,3 @@ class SnapshotService:
             )
             closes[asset.id] = {item.day: item.close for item in series.items}
         return closes
-
-
-def _assets_of(history: list[Operation]) -> list[Asset]:
-    seen: dict[int, Asset] = {}
-    for operation in history:
-        if operation.asset is not None:
-            seen[operation.asset.id] = operation.asset
-    return list(seen.values())
-
-
-def _foreign(portfolio: Portfolio, assets: list[Asset]) -> set[int]:
-    """The assets quoted in another currency than the portfolio's."""
-    return {
-        asset.id for asset in assets if asset.currency_id != portfolio.base_currency_id
-    }
-
-
-def _dated(history: list[Operation]) -> list[DatedOperation]:
-    return [
-        DatedOperation(
-            operation_day(op.operation_date), OperationInput.from_operation(op)
-        )
-        for op in history
-    ]

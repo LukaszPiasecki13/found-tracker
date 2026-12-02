@@ -1,6 +1,9 @@
 """Portfolio repository for data access. Every read is scoped to an owner."""
 
-from sqlalchemy import Select, exists, select
+from collections.abc import Sequence
+from datetime import date
+
+from sqlalchemy import Select, exists, func, select, update
 from sqlalchemy.orm import joinedload, selectinload
 
 from app.infrastructure.sql.repository import SQLRepository
@@ -42,6 +45,23 @@ class PortfolioRepository(SQLRepository):
             stmt = stmt.where(Portfolio.name == name)
         return list(self.session.execute(stmt).unique().scalars())
 
+    def list_for_series(
+        self, owner_id: int, name: str | None = None
+    ) -> list[Portfolio]:
+        """The owner's portfolios with their base currency only - what reading the
+        stored chart series needs, without the positions and assets of
+        `list_by_owner` (`name` filters by exact name)."""
+        stmt = (
+            select(Portfolio)
+            .options(joinedload(Portfolio.base_currency))
+            .where(Portfolio.owner_id == owner_id)
+            .order_by(Portfolio.id)
+            .execution_options(populate_existing=True)
+        )
+        if name:
+            stmt = stmt.where(Portfolio.name == name)
+        return list(self.session.execute(stmt).unique().scalars())
+
     def list_all(self) -> list[Portfolio]:
         """Every owner's portfolios, oldest first (the background rebuild of the
         daily rows walks them all)."""
@@ -78,6 +98,21 @@ class PortfolioRepository(SQLRepository):
         )
         if self.session.execute(stmt).first() is None:
             raise PortfolioNotFoundError
+
+    def mark_dirty_from(self, portfolio_ids: Sequence[int], day: date) -> None:
+        """Mark the portfolios stale from `day` on (ADR-0016): the earlier of `day`
+        and a mark they already carry stays, so a mark never moves forward.
+        One statement; the session's loaded portfolios are not touched (the
+        repository's reads refresh them)."""
+        if not portfolio_ids:
+            return
+        self.session.execute(
+            update(Portfolio)
+            .where(Portfolio.id.in_(portfolio_ids))
+            .values(dirty_from=func.least(Portfolio.dirty_from, day))
+            .execution_options(synchronize_session=False)
+        )
+        self.flush()
 
     def has_operations(self, portfolio_id: int) -> bool:
         """Whether any operation was recorded in the portfolio."""

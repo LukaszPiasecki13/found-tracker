@@ -5,7 +5,8 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import inspect
+from sqlalchemy import inspect, select
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Session
 
 from app.conftest import IntegrationData
@@ -15,13 +16,14 @@ from app.modules.portfolios.exceptions import (
     OperationNotFoundError,
     PortfolioNotFoundError,
 )
-from app.modules.portfolios.models import Portfolio, PortfolioDaily
+from app.modules.portfolios.models import MarketCursor, Portfolio, PortfolioDaily
 from app.modules.portfolios.repositories import (
     OperationRepository,
     PortfolioRepository,
     PositionRepository,
 )
 from app.modules.portfolios.repositories.daily import DailyRepository
+from app.modules.portfolios.repositories.market_cursor import MarketCursorRepository
 from app.modules.portfolios.tests.integration.conftest import QueryCounter
 
 D = Decimal
@@ -300,3 +302,193 @@ def test_last_rows_returns_the_latest_row_per_portfolio(
         second.id: date(2025, 2, 2),
     }
     assert daily.last_rows([]) == {}
+
+
+# --- the series, the marks and the market cursor (ADR-0025) ---
+
+
+def _daily_row(portfolio: Portfolio, day: date) -> PortfolioDaily:
+    return PortfolioDaily(
+        portfolio_id=portfolio.id,
+        day=day,
+        value=D("1"),
+        cash=D("0"),
+        inflow=D("0"),
+        outflow=D("0"),
+        r_day=D("0"),
+        twr_index=D("1"),
+    )
+
+
+def test_list_range_orders_rows_per_portfolio(
+    integration_session: Session,
+    integration_data: IntegrationData,
+    owner: User,
+    portfolio: Portfolio,
+    seeded_currency: Currency,
+    query_counter: QueryCounter,
+) -> None:
+    second, empty = _two_more_portfolios(
+        integration_session, integration_data, owner, seeded_currency
+    )
+    daily = DailyRepository(integration_session)
+    daily.add_many(
+        _daily_row(target, date(2025, 2, day))
+        for target, days in ((portfolio, (4, 2, 3, 9)), (second, (3, 1)))
+        for day in days
+    )
+    query_counter.reset()
+
+    rows = daily.list_range(
+        [portfolio.id, second.id, empty.id], date(2025, 2, 2), date(2025, 2, 5)
+    )
+
+    assert query_counter.count == 1
+    assert {pid: [row.day.day for row in found] for pid, found in rows.items()} == {
+        portfolio.id: [2, 3, 4],
+        second.id: [3],
+        empty.id: [],
+    }
+    assert daily.list_range([], date(2025, 2, 2), date(2025, 2, 5)) == {}
+    assert daily.list_range([portfolio.id], date(2025, 2, 5), date(2025, 2, 2)) == {
+        portfolio.id: []
+    }
+
+
+def test_series_columns_round_trip_with_nulls(
+    integration_session: Session, portfolio: Portfolio
+) -> None:
+    daily = DailyRepository(integration_session)
+    full = _daily_row(portfolio, date(2025, 2, 1))
+    full.holdings_value = D("1234.123456789012")
+    full.net_deposits = D("1000")
+    full.transaction_cost = D("2.5")
+    full.dividend_income = D("0")
+    daily.add_many([full, _daily_row(portfolio, date(2025, 2, 2))])
+    integration_session.expire_all()
+
+    first, second = daily.list_range(
+        [portfolio.id], date(2025, 2, 1), date(2025, 2, 2)
+    )[portfolio.id]
+
+    assert first.holdings_value == D("1234.123456789012")
+    assert (second.holdings_value, second.net_deposits) == (None, None)
+
+
+def test_mark_dirty_from_keeps_earliest(
+    integration_session: Session,
+    integration_data: IntegrationData,
+    owner: User,
+    portfolio: Portfolio,
+    seeded_currency: Currency,
+) -> None:
+    marked, clean = _two_more_portfolios(
+        integration_session, integration_data, owner, seeded_currency
+    )
+    repo = PortfolioRepository(integration_session)
+    portfolio.dirty_from = date(2025, 2, 10)
+    marked.dirty_from = date(2025, 2, 1)
+    repo.update(portfolio)
+    repo.update(marked)
+
+    repo.mark_dirty_from([portfolio.id, marked.id, clean.id], date(2025, 2, 5))
+    repo.mark_dirty_from([], date(2025, 2, 5))
+
+    found = {
+        p.id: p.dirty_from
+        for p in repo.list_by_owner(owner.id)
+        if p.id in {portfolio.id, marked.id, clean.id}
+    }
+    assert found == {
+        portfolio.id: date(2025, 2, 5),
+        marked.id: date(2025, 2, 1),
+        clean.id: date(2025, 2, 5),
+    }
+
+
+def _buy(repo: OperationRepository, portfolio: Portfolio, asset: Asset) -> None:
+    repo.create(
+        portfolio_id=portfolio.id,
+        asset_id=asset.id,
+        operation_type="buy",
+        quantity=D("1"),
+        price=D("1"),
+        amount=None,
+        fee=D("0"),
+        fx_rate=D("1"),
+        notes="",
+        operation_date=WHEN,
+    )
+
+
+def test_portfolio_ids_with_asset_and_pair(
+    integration_session: Session,
+    integration_data: IntegrationData,
+    currency_codes: object,
+    owner: User,
+    seeded_currency: Currency,
+    seeded_asset: Asset,
+) -> None:
+    other_currency = Currency(code=currency_codes.new())  # type: ignore[attr-defined]
+    integration_session.add(other_currency)
+    integration_session.flush()
+    foreign_asset = Asset(
+        ticker=integration_data.value("FX")[:20],
+        name="Foreign",
+        asset_class_id=seeded_asset.asset_class_id,
+        currency_id=other_currency.id,
+    )
+    integration_session.add(foreign_asset)
+    integration_session.flush()
+    repo = PortfolioRepository(integration_session)
+    home = repo.create(
+        owner_id=owner.id,
+        name=integration_data.value("home"),
+        base_currency_id=other_currency.id,
+    )
+    abroad = repo.create(
+        owner_id=owner.id,
+        name=integration_data.value("abroad"),
+        base_currency_id=seeded_currency.id,
+    )
+    unrelated = repo.create(
+        owner_id=owner.id,
+        name=integration_data.value("unrelated"),
+        base_currency_id=other_currency.id,
+    )
+    operations = OperationRepository(integration_session)
+    _buy(operations, home, seeded_asset)
+    _buy(operations, abroad, foreign_asset)
+    _buy(operations, unrelated, foreign_asset)
+
+    assert operations.portfolio_ids_with_asset(foreign_asset.id) == sorted(
+        [abroad.id, unrelated.id]
+    )
+    pair = (seeded_currency.id, other_currency.id)
+    assert operations.portfolio_ids_with_currency_pair(*pair) == sorted(
+        [home.id, abroad.id]
+    )
+    # The pair's order does not matter.
+    assert operations.portfolio_ids_with_currency_pair(pair[1], pair[0]) == sorted(
+        [home.id, abroad.id]
+    )
+
+
+def test_market_cursor_repository_lock_and_advance(
+    integration_session: Session,
+) -> None:
+    repo = MarketCursorRepository(integration_session)
+    start = repo.current()
+
+    first = repo.lock()
+    again = repo.lock()
+    repo.advance(start + 5)
+    repo.advance(start + 2)
+
+    assert first is again
+    assert integration_session.query(MarketCursor).count() == 1
+    assert repo.current() == start + 5
+    compiled = str(
+        select(MarketCursor).with_for_update().compile(dialect=postgresql.dialect())
+    )
+    assert "FOR UPDATE" in compiled

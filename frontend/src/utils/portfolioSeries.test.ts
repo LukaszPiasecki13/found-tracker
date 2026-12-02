@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { dropZeroSeries, pieSlices } from './portfolioSeries';
+import {
+  allocationByAssetClass,
+  allocationByTicker,
+  dropZeroSeries,
+  pieSlices,
+} from './portfolioSeries';
+import { asset, position } from '../test/factories';
 
 describe('dropZeroSeries', () => {
   it('keeps only stacks with a positive value somewhere in the range', () => {
@@ -22,5 +28,74 @@ describe('pieSlices', () => {
 
   it('leaves the cash slice out when there is no cash', () => {
     expect(pieSlices({ AAPL: 100 }, 0)).toEqual([{ name: 'AAPL', value: 100 }]);
+  });
+});
+
+const holdings = () => [
+  position({ id: 1, asset: asset({ ticker: 'AAPL' }), market_value: 600 }),
+  position({
+    id: 2,
+    asset: asset({ id: 4, ticker: 'MSFT', asset_class: { id: 1, name: 'Stock' } }),
+    market_value: 300,
+  }),
+  position({
+    id: 3,
+    asset: asset({ id: 5, ticker: 'VWCE', asset_class: { id: 2, name: 'ETF' } }),
+    market_value: 100,
+  }),
+];
+
+describe('allocationByTicker', () => {
+  it('gives each ticker a slice and the cash its own slice', () => {
+    expect(allocationByTicker(holdings(), 50)).toEqual([
+      { name: 'AAPL', value: 600 },
+      { name: 'MSFT', value: 300 },
+      { name: 'VWCE', value: 100 },
+      { name: 'Gotówka', value: 50 },
+    ]);
+  });
+
+  it('adds up positions of the same ticker', () => {
+    const twice = [position({ id: 1, market_value: 100 }), position({ id: 2, market_value: 25 })];
+    expect(allocationByTicker(twice, 0)).toEqual([{ name: 'AAPL', value: 125 }]);
+  });
+
+  it('is empty without positions and cash', () => {
+    expect(allocationByTicker([], 0)).toEqual([]);
+  });
+
+  it('shows only the cash when there are no positions', () => {
+    expect(allocationByTicker([], 75)).toEqual([{ name: 'Gotówka', value: 75 }]);
+  });
+
+  it('skips positions without a value and non-positive values', () => {
+    const rows = [
+      position({ id: 1, asset: asset({ ticker: 'NOVALUE' }), market_value: null }),
+      position({ id: 2, asset: asset({ ticker: 'UNSET' }) }),
+      position({ id: 3, asset: asset({ ticker: 'SHORT' }), market_value: -10 }),
+      position({ id: 4, asset: asset({ ticker: 'GONE' }), market_value: 0 }),
+      position({ id: 5, asset: asset({ ticker: 'OK' }), market_value: 10 }),
+    ];
+    expect(allocationByTicker(rows, -5)).toEqual([{ name: 'OK', value: 10 }]);
+  });
+});
+
+describe('allocationByAssetClass', () => {
+  it('sums the values per asset class and adds the cash slice', () => {
+    expect(allocationByAssetClass(holdings(), 50)).toEqual([
+      { name: 'Stock', value: 900 },
+      { name: 'ETF', value: 100 },
+      { name: 'Gotówka', value: 50 },
+    ]);
+  });
+
+  it('handles an empty list and positions without a value', () => {
+    expect(allocationByAssetClass([], 0)).toEqual([]);
+    expect(allocationByAssetClass([position({ market_value: null })], 0)).toEqual([]);
+  });
+
+  it('drops a class whose total is not positive', () => {
+    const rows = [position({ market_value: -3 })];
+    expect(allocationByAssetClass(rows, 20)).toEqual([{ name: 'Gotówka', value: 20 }]);
   });
 });

@@ -50,3 +50,8 @@ def fx_repo(session: MagicMock) -> MagicMock:
 @pytest.fixture
 def bond_terms_repo(session: MagicMock) -> MagicMock:
     return _transactional_repo(session)
+
+
+@pytest.fixture
+def change_repo(session: MagicMock) -> MagicMock:
+    return _transactional_repo(session)

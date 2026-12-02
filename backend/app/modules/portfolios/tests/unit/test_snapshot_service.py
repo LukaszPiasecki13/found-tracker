@@ -14,9 +14,20 @@ import pytest
 
 from app.core.market_data import MarketDataUnavailableError
 from app.infrastructure.sql.repository import SQLRepository
-from app.modules.portfolios.domain import DailySnapshotBuilder, PortfolioLedger
+from app.modules.portfolios.domain import (
+    SERIES_VERSION,
+    DailyRow,
+    DailySeriesBuilder,
+    DailySnapshotBuilder,
+    PortfolioLedger,
+    SeriesRow,
+)
 from app.modules.portfolios.models import PortfolioDaily
-from app.modules.portfolios.services import snapshots
+from app.modules.portfolios.services import daily_series, snapshots
+from app.modules.portfolios.services.daily_series import (
+    DailySeriesWriter,
+    SeriesRowsBuilder,
+)
 from app.modules.portfolios.services.snapshots import (
     TWR_PENDING,
     SnapshotService,
@@ -80,6 +91,8 @@ def _portfolio(**values: Any) -> SimpleNamespace:
         "owner_id": 7,
         "base_currency_id": 1,
         "dirty_from": None,
+        "series_version": SERIES_VERSION,
+        "base_currency": SimpleNamespace(code="PLN"),
         "positions": [],
     }
     fields.update(values)
@@ -115,6 +128,15 @@ def _closes(day: date) -> Decimal:
 @pytest.fixture(autouse=True)
 def _forget_unfillable_gaps() -> None:
     snapshots._UNFILLABLE.clear()
+    daily_series._SERIES_GAPS.clear()
+
+
+@pytest.fixture
+def fx_rates() -> MagicMock:
+    """No stored exchange rate unless a test installs some."""
+    fx_rates = MagicMock()
+    fx_rates.history.return_value = []
+    return fx_rates
 
 
 @pytest.fixture
@@ -190,6 +212,7 @@ def service(
     operation_repo: MagicMock,
     prices: MagicMock,
     market_data: MagicMock,
+    fx_rates: MagicMock,
     history: list[SimpleNamespace],
     portfolio: Any,
     today: list[date],
@@ -202,6 +225,12 @@ def service(
         prices,
         market_data,
         DailySnapshotBuilder(PortfolioLedger()),
+        DailySeriesWriter(
+            daily_repo,
+            operation_repo,
+            SeriesRowsBuilder(DailySeriesBuilder(), prices, fx_rates),
+            market_data,
+        ),
         today=lambda: today[0],
     )
 
@@ -330,7 +359,7 @@ def test_an_asset_in_another_currency_is_converted_at_its_last_trade_rate(
     stored: list[PortfolioDaily],
 ) -> None:
     # A USD share in a portfolio kept in PLN: bought at 4 PLN per USD.
-    foreign = SimpleNamespace(id=6, currency_id=2)
+    foreign = SimpleNamespace(id=6, currency_id=2, currency=SimpleNamespace(code="USD"))
     history[:] = [
         _deposit(date(2026, 1, 5), "4000"),
         _operation(
@@ -455,7 +484,7 @@ def test_both_approximations_name_themselves(
     prices: MagicMock,
     history: list[SimpleNamespace],
 ) -> None:
-    unknown = SimpleNamespace(id=9, currency_id=2)
+    unknown = SimpleNamespace(id=9, currency_id=2, currency=SimpleNamespace(code="USD"))
     history[:] = [
         _deposit(date(2026, 1, 5), "4000"),
         _operation(
@@ -742,7 +771,9 @@ def test_a_gap_the_provider_could_not_fill_ends_the_waiting_for_the_day(
 # --- several portfolios at once (`twr_many`) ---
 
 PENDING_ASSET = SimpleNamespace(id=6, currency_id=1)
-FOREIGN_ASSET = SimpleNamespace(id=7, currency_id=2)
+FOREIGN_ASSET = SimpleNamespace(
+    id=7, currency_id=2, currency=SimpleNamespace(code="USD")
+)
 PRICELESS_ASSET = SimpleNamespace(id=8, currency_id=1)
 
 
@@ -855,6 +886,7 @@ def many(
         prices,
         market_data,
         DailySnapshotBuilder(PortfolioLedger()),
+        MagicMock(),
         today=lambda: TODAY,
     )
 
@@ -922,3 +954,337 @@ def test_the_caches_of_one_call_are_not_kept_for_the_next(
     many.twr_many(scenario.items())
 
     assert prices.series_many.call_count == 2 * calls
+
+
+# --- the chart series stored next to the rows (ADR-0025) ---
+
+
+def _fx_rows(rate: str, days: list[date]) -> list[SimpleNamespace]:
+    return [
+        SimpleNamespace(rate_date=day, rate=D(rate), source="nbp", is_synthetic=False)
+        for day in days
+    ]
+
+
+def test_rebuild_stores_series_columns_and_version(
+    service: SnapshotService, portfolio: Any, stored: list[PortfolioDaily]
+) -> None:
+    portfolio.series_version = 0
+
+    service.refresh(portfolio)
+
+    assert [row.holdings_value for row in stored] == [D("1000")] * 2 + [D("1100")] * 2
+    assert [row.net_deposits for row in stored] == [D("1000")] * 4
+    assert [row.transaction_cost for row in stored] == [D("1000")] * 4
+    assert [row.dividend_income for row in stored] == [D("0")] * 4
+    assert portfolio.series_version == SERIES_VERSION
+
+
+def test_stale_series_version_triggers_full_rebuild(
+    service: SnapshotService,
+    portfolio: Any,
+    stored: list[PortfolioDaily],
+    market_data: MagicMock,
+) -> None:
+    service.refresh(portfolio)
+    # Rows from before the series existed: no series, an old version.
+    for row in stored:
+        row.holdings_value = None
+    portfolio.series_version = 0
+    market_data.reset_mock()
+
+    assert service.refresh(portfolio) is True
+
+    assert [row.day for row in stored] == [date(2026, 1, d) for d in (5, 6, 7, 8)]
+    assert all(row.holdings_value is not None for row in stored)
+    assert portfolio.series_version == SERIES_VERSION
+    [call] = market_data.backfill_closes.call_args_list
+    assert call.args[1] == date(2026, 1, 5) - timedelta(days=10)
+
+
+def test_a_current_version_is_not_rebuilt_in_full(
+    service: SnapshotService, portfolio: Any, market_data: MagicMock
+) -> None:
+    service.refresh(portfolio)
+    market_data.reset_mock()
+
+    service.refresh(portfolio)
+
+    market_data.backfill_closes.assert_not_called()
+
+
+def test_full_rebuild_is_skipped_when_another_process_made_the_version_current(
+    service: SnapshotService,
+    portfolio: Any,
+    portfolio_repo: MagicMock,
+    stored: list[PortfolioDaily],
+) -> None:
+    service.refresh(portfolio)
+    rows_before = list(stored)
+    portfolio.series_version = 0
+    fresh = _portfolio(series_version=SERIES_VERSION)
+    portfolio_repo.get_owned.return_value = fresh
+
+    assert service.refresh(portfolio) is True
+
+    assert stored == rows_before
+
+
+def test_missing_input_keeps_card_rows_and_version(
+    service: SnapshotService,
+    portfolio: Any,
+    history: list[SimpleNamespace],
+    stored: list[PortfolioDaily],
+) -> None:
+    foreign = SimpleNamespace(id=6, currency_id=2, currency=SimpleNamespace(code="USD"))
+    history[:] = [
+        _deposit(date(2026, 1, 5), "4000"),
+        _operation(
+            "buy",
+            date(2026, 1, 5),
+            2,
+            asset_id=foreign.id,
+            asset=foreign,
+            quantity=D("10"),
+            price=D("100"),
+            fx_rate=D("4"),
+        ),
+    ]
+    portfolio.series_version = 0
+
+    assert service.refresh(portfolio) is True
+
+    # The card (TWR) rows are stored; no rate means no holdings value.
+    assert [row.value for row in stored] == [D("4000"), D("4000"), D("4400"), D("4400")]
+    assert [row.holdings_value for row in stored] == [None] * 4
+    assert [row.net_deposits for row in stored] == [D("4000")] * 4
+    assert portfolio.series_version == 0
+    assert daily_series._SERIES_GAPS[portfolio.id] == TODAY
+    assert portfolio.id not in snapshots._UNFILLABLE
+
+
+def test_series_gap_blocks_repeated_full_rebuild_same_day(
+    service: SnapshotService,
+    portfolio: Any,
+    history: list[SimpleNamespace],
+    market_data: MagicMock,
+    today: list[date],
+) -> None:
+    foreign = SimpleNamespace(id=6, currency_id=2, currency=SimpleNamespace(code="USD"))
+    history[:] = [
+        _deposit(date(2026, 1, 5), "4000"),
+        _operation(
+            "buy",
+            date(2026, 1, 5),
+            2,
+            asset_id=foreign.id,
+            asset=foreign,
+            quantity=D("10"),
+            price=D("100"),
+            fx_rate=D("4"),
+        ),
+    ]
+    portfolio.series_version = 0
+    service.refresh(portfolio)
+    market_data.reset_mock()
+
+    assert service.refresh(portfolio) is True
+
+    market_data.backfill_closes.assert_not_called()
+    market_data.backfill_fx_history.assert_not_called()
+    # Tomorrow the full rebuild is tried again.
+    today[0] = date(2026, 1, 10)
+    service.refresh(portfolio)
+    market_data.backfill_closes.assert_called_once()
+
+
+def test_writer_fills_weekend_and_holiday_inputs(
+    daily_repo: MagicMock,
+    operation_repo: MagicMock,
+    prices: MagicMock,
+    fx_rates: MagicMock,
+    market_data: MagicMock,
+    portfolio: Any,
+) -> None:
+    """Closes and rates stored on weekdays only: the series has no gap on the
+    weekend, and the range starts on a Saturday."""
+    saturday, sunday = date(2026, 1, 3), date(2026, 1, 4)
+    usd = SimpleNamespace(id=6, currency_id=2, currency=SimpleNamespace(code="USD"))
+    history = [
+        _deposit(date(2026, 1, 2), "4000"),
+        _operation(
+            "buy",
+            date(2026, 1, 2),
+            2,
+            asset_id=usd.id,
+            asset=usd,
+            quantity=D("10"),
+            price=D("100"),
+            fx_rate=D("4"),
+        ),
+    ]
+    operation_repo.list_by_portfolio.side_effect = lambda _: list(history)
+    friday, monday = date(2026, 1, 2), date(2026, 1, 5)
+
+    def series(asset_id: int, *, from_date: date, to_date: date, **_: Any) -> Any:
+        stored = {friday: D("100"), monday: D("101")}
+        return SimpleNamespace(
+            items=[
+                SimpleNamespace(day=day, close=close)
+                for day, close in sorted(stored.items())
+                if from_date <= day <= to_date
+            ]
+        )
+
+    prices.series.side_effect = series
+    fx_rates.history.return_value = _fx_rows("4", [friday]) + _fx_rows("4.2", [monday])
+    writer = DailySeriesWriter(
+        daily_repo,
+        operation_repo,
+        SeriesRowsBuilder(DailySeriesBuilder(), prices, fx_rates),
+        market_data,
+    )
+
+    result = writer.build(portfolio, history, saturday, monday)
+
+    assert [row.day for row in result] == [saturday, sunday, monday]
+    # Friday's close and rate carry over the weekend; Monday has its own.
+    assert [row.holdings_value for row in result] == [
+        D("4000"),
+        D("4000"),
+        D("4242"),
+    ]
+
+
+def test_prepare_backfills_fx_before_lock_and_the_series_follow_the_locked_history(
+    service: SnapshotService,
+    portfolio: Any,
+    history: list[SimpleNamespace],
+    market_data: MagicMock,
+    fx_rates: MagicMock,
+    portfolio_repo: MagicMock,
+    operation_repo: MagicMock,
+    stored: list[PortfolioDaily],
+) -> None:
+    foreign = SimpleNamespace(id=6, currency_id=2, currency=SimpleNamespace(code="USD"))
+    history[:] = [
+        _deposit(date(2026, 1, 5), "4000"),
+        _operation(
+            "buy",
+            date(2026, 1, 5),
+            2,
+            asset_id=foreign.id,
+            asset=foreign,
+            quantity=D("10"),
+            price=D("100"),
+            fx_rate=D("4"),
+        ),
+    ]
+    portfolio.series_version = 0
+    order: list[str] = []
+    market_data.backfill_fx_history.side_effect = lambda *a: order.append("fx")
+    portfolio_repo.lock_owned.side_effect = lambda *a: order.append("lock")
+    # A write lands after the provider was asked and before the lock is taken: the
+    # series follow the history the rows are built from, not the one before.
+    late = _deposit(date(2026, 1, 6), "500", operation_id=9)
+    reads = {"count": 0}
+
+    def list_history(_: int) -> list[SimpleNamespace]:
+        reads["count"] += 1
+        return [*history, late] if order.count("lock") else list(history)
+
+    operation_repo.list_by_portfolio.side_effect = list_history
+
+    service.refresh(portfolio)
+
+    assert order == ["fx", "lock"]
+    assert [row.net_deposits for row in stored] == [D("4000"), D("4500")] + [
+        D("4500")
+    ] * 2
+    [call] = market_data.backfill_fx_history.call_args_list
+    assert call.args[:2] == ("USD", "PLN")
+    assert call.args[2:] == (date(2026, 1, 5) - timedelta(days=7), TODAY)
+
+
+def test_prepare_returns_null_series_when_fx_provider_unavailable(
+    daily_repo: MagicMock,
+    operation_repo: MagicMock,
+    prices: MagicMock,
+    fx_rates: MagicMock,
+    market_data: MagicMock,
+    portfolio: Any,
+) -> None:
+    usd = SimpleNamespace(id=6, currency_id=2, currency=SimpleNamespace(code="USD"))
+    operation_repo.list_by_portfolio.side_effect = lambda _: [
+        _deposit(date(2026, 1, 5), "4000"),
+        _operation(
+            "buy",
+            date(2026, 1, 5),
+            2,
+            asset_id=usd.id,
+            asset=usd,
+            quantity=D("10"),
+            price=D("100"),
+            fx_rate=D("4"),
+        ),
+    ]
+    fx_rates.history.return_value = _fx_rows("4", [date(2026, 1, 5)])
+    market_data.backfill_fx_history.side_effect = MarketDataUnavailableError
+    prices.series.side_effect = _series(_closes)
+    writer = DailySeriesWriter(
+        daily_repo,
+        operation_repo,
+        SeriesRowsBuilder(DailySeriesBuilder(), prices, fx_rates),
+        market_data,
+    )
+
+    ops = operation_repo.list_by_portfolio(1)
+
+    # The stored rate starts after the range does, so the provider is asked.
+    unavailable = writer.prepare(portfolio, date(2026, 1, 1), date(2026, 1, 8))
+    result = writer.build(
+        portfolio, ops, date(2026, 1, 1), date(2026, 1, 8), unavailable=unavailable
+    )
+
+    assert unavailable is True
+    assert [row.holdings_value for row in result] == [None] * 8
+    assert result[-1].net_deposits == D("4000")
+
+
+def test_store_rows_writes_card_rows_without_series(
+    daily_repo: MagicMock,
+    operation_repo: MagicMock,
+    prices: MagicMock,
+    fx_rates: MagicMock,
+    market_data: MagicMock,
+    stored: list[PortfolioDaily],
+) -> None:
+    writer = DailySeriesWriter(
+        daily_repo,
+        operation_repo,
+        SeriesRowsBuilder(DailySeriesBuilder(), prices, fx_rates),
+        market_data,
+    )
+    rows = [
+        DailyRow(
+            day=date(2026, 1, d),
+            value=D("1"),
+            cash=D("0"),
+            inflow=D("0"),
+            outflow=D("0"),
+            r_day=D("0"),
+            twr_index=D("1"),
+        )
+        for d in (5, 6)
+    ]
+    series = [
+        SeriesRow(date(2026, 1, 5), D("1"), D("2"), D("3"), D("4")),
+    ]
+
+    writer.store_rows(1, rows, series)
+    writer.store_rows(1, rows, [])
+
+    assert [row.holdings_value for row in stored] == [D("1"), None, None, None]
+    assert stored[0].dividend_income == D("4")
+    assert stored[1].net_deposits is None
+    assert [row.day.day for row in stored] == [5, 6, 5, 6]

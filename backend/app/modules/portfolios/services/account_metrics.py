@@ -1,15 +1,12 @@
 """Account vectors: the portfolios' vectors added up in the account currency (DEC-01,
 DEC-03, DEC-05).
 
-Money that moved (deposits and withdrawals as net deposits, transaction costs,
-dividends) keeps the rate of the day it moved: each day's change is converted at
-that day's rate and added up, so a deposit never changes with the exchange rate.
-Money held (the assets, the free cash) is valued at each day's rate. The change
-that the rate causes on what is held therefore lands in the profit, and the
-account's return is the profit over the net deposits, both in the account currency.
-
-Each portfolio is valued by the same `VectorCalculator` as its own chart. The
-return indices of portfolios are not added up (DEC-06).
+Where the numbers come from (ADR-0025): when every portfolio's stored daily rows are
+current, the sums are made of them (`StoredVectors`, converted with the stored rates
+of `stored_rates.py`), and only `asset_classes`, which the stored series cannot
+give, is computed by `VectorCalculator`. When any portfolio's rows cannot serve the
+request, every portfolio is valued by the same `VectorCalculator` as its own chart.
+The return indices of portfolios are not added up (DEC-06).
 
 The account currency is the owner's `base_currency` (DEC-08); a user without one
 gets `ACCOUNT_FALLBACK_CURRENCY`.
@@ -28,18 +25,28 @@ from app.modules.assets.services.prices import PriceService
 from app.modules.portfolios.domain import OperationType
 from app.modules.portfolios.models import Operation
 from app.modules.portfolios.repositories.operations import OperationRepository
+from app.modules.portfolios.repositories.portfolios import PortfolioRepository
 from app.modules.portfolios.schemas.metrics import (
     AccountVectorsQuery,
     PortfolioVectorsResponse,
+)
+from app.modules.portfolios.services.account_parts import (
+    AccountParts,
+    add,
+    in_account_currency,
 )
 from app.modules.portfolios.services.market_reads import (
     CachedFxRates,
     CachedMarketData,
     CachedPrices,
 )
+from app.modules.portfolios.services.metrics import VectorsOutcome
 from app.modules.portfolios.services.operation_flows import asset_of
 from app.modules.portfolios.services.performance import drawdown, twr_index, xirr
 from app.modules.portfolios.services.series import Vector, closes_window
+from app.modules.portfolios.services.stored_rates import stored_rate_vector
+from app.modules.portfolios.services.stored_series import StoredSeriesReader
+from app.modules.portfolios.services.stored_vectors import StoredSeriesUnavailable
 from app.modules.portfolios.services.vector_requests import (
     as_json_value,
     requested_vectors,
@@ -76,54 +83,6 @@ def _by_portfolio(operations: Sequence[Operation]) -> dict[int, list[Operation]]
     return groups
 
 
-def _booked(total: Vector, rate: Vector) -> Vector:
-    """A cumulative flow in the account currency: each day's change at that day's
-    rate, added up. Its value is fixed on the day the change happened."""
-    return np.cumsum(np.diff(total, prepend=0.0) * rate)
-
-
-def _in_account_currency(
-    calculator: VectorCalculator, currency: str
-) -> dict[str, Vector | dict[str, Vector]]:
-    """One portfolio's account vectors. `rate` is units of the account currency per
-    unit of the portfolio's base currency, day by day."""
-    rate = calculator.rate_vector(calculator.base_currency, currency)
-    net_deposits = _booked(calculator.net_deposits(), rate)
-    transaction_cost = _booked(calculator.transaction_cost(), rate)
-    dividend_income = _booked(calculator.dividend_income(), rate)
-    free_cash = calculator.free_cash() * rate
-    value = free_cash + calculator.sum_value() * rate
-    return {
-        "asset_classes": {
-            name: series * rate for name, series in calculator.asset_classes().items()
-        },
-        "net_deposits_vector": net_deposits,
-        "transaction_cost_vector": transaction_cost,
-        "dividend_income_vector": dividend_income,
-        "free_cash_vector": free_cash,
-        "profit_vector": value - net_deposits,
-        "portfolio_value_vector": value,
-        "pocket_value_vector": value,
-    }
-
-
-def _add(
-    total: Vector | dict[str, Vector] | None, part: Vector | dict[str, Vector]
-) -> Vector | dict[str, Vector]:
-    """The running sum of one vector over the portfolios; a per-class dict is summed
-    class by class (a class held in only some portfolios counts from those)."""
-    if total is None:
-        return part
-    if isinstance(total, dict) and isinstance(part, dict):
-        merged = dict(total)
-        for name, series in part.items():
-            merged[name] = merged[name] + series if name in merged else series
-        return merged
-    if isinstance(total, np.ndarray) and isinstance(part, np.ndarray):
-        return total + part
-    raise TypeError("A vector and a per-class vector cannot be summed")
-
-
 class AccountMetricsService:
     """Read model of the account vectors (ADR-0003: a DTO, no entity behind it)."""
 
@@ -134,23 +93,33 @@ class AccountMetricsService:
         market_data: MarketDataService,
         prices: PriceService,
         fx_rates: FxRateService,
+        portfolio_repo: PortfolioRepository | None = None,
+        reader: StoredSeriesReader | None = None,
     ) -> None:
         self._operation_repo = operation_repo
         self._currencies = currencies
         self._market_data = market_data
         self._prices = prices
         self._fx_rates = fx_rates
+        self._portfolio_repo = portfolio_repo
+        self._reader = reader
 
     def account_vectors(
         self, owner_id: int, query: AccountVectorsQuery, base_currency_id: int | None
-    ) -> PortfolioVectorsResponse:
+    ) -> VectorsOutcome:
         """`date` plus the requested vectors (all account vectors when none are named)
         summed over all the owner's portfolios, in the account currency; `{}` when
         there are no operations. Errors are those of `MetricsService.portfolio_vectors`
         plus whatever the rate lookup raises (RATE_MISSING, CURRENCY_NOT_FOUND)."""
-        operations = self._operation_repo.list_by_owner(owner_id)
-        if not operations:
-            return PortfolioVectorsResponse({})
+        stored = self._reader is not None and self._portfolio_repo is not None
+        if stored:
+            if not self._operation_repo.owner_has_operations(owner_id):
+                return VectorsOutcome(PortfolioVectorsResponse({}))
+            operations = None
+        else:
+            operations = self._operation_repo.list_by_owner(owner_id)
+            if not operations:
+                return VectorsOutcome(PortfolioVectorsResponse({}))
 
         requested = requested_vectors(query.vectors)
         start, end = validated_range(query.start_date, query.end_date, query.interval)
@@ -158,29 +127,100 @@ class AccountMetricsService:
         wanted = requested or ACCOUNT_VECTOR_KEYS
         names = [key for key in wanted if key in ACCOUNT_VECTOR_KEYS]
 
+        needs_rebuild = False
+        if stored:
+            try:
+                totals, dates = self._stored_totals(
+                    owner_id, start, end, currency, "asset_classes" in names
+                )
+                return VectorsOutcome(self._respond(totals, dates, names))
+            except StoredSeriesUnavailable as unavailable:
+                needs_rebuild = unavailable.repairable
+        if operations is None:
+            operations = self._operation_repo.list_by_owner(owner_id)
+        totals, dates = self._calculated_totals(operations, start, end, currency)
+        return VectorsOutcome(self._respond(totals, dates, names), needs_rebuild)
+
+    def _stored_totals(
+        self,
+        owner_id: int,
+        start: datetime,
+        end: datetime,
+        currency: str,
+        classes: bool,
+    ) -> tuple[dict[str, Vector | dict[str, Vector]], list[datetime]]:
+        """The sums from the stored series; raises StoredSeriesUnavailable."""
+        assert self._reader is not None and self._portfolio_repo is not None
+        portfolios = self._portfolio_repo.list_for_series(owner_id)
+        vectors = self._reader.read(portfolios, start, end)
+        by_class = self._class_values(owner_id, start, end) if classes else {}
+        totals: dict[str, Vector | dict[str, Vector]] = {}
+        dates: list[datetime] = []
+        for portfolio_id, stored in vectors.items():
+            rate = stored_rate_vector(
+                self._fx_rates, stored.base_currency, currency, start, stored.length
+            )
+            dates = stored.dates()
+            parts = in_account_currency(
+                stored, rate, by_class.get(portfolio_id) if classes else None
+            )
+            self._add_parts(totals, parts)
+        return totals, dates
+
+    def _class_values(
+        self, owner_id: int, start: datetime, end: datetime
+    ) -> dict[int, dict[str, Vector]]:
+        """Each portfolio's value by asset class, in its own currency, from the
+        calculator - the one thing the stored series cannot tell."""
+        operations = self._operation_repo.list_by_owner(owner_id)
+        prices, fx_rates, market_data = self._caches()
+        _prefetch(prices, operations, start, end)
+        return {
+            portfolio_id: VectorCalculator(
+                portfolio_operations, start, end, market_data, prices, fx_rates
+            ).asset_classes()
+            for portfolio_id, portfolio_operations in _by_portfolio(operations).items()
+        }
+
+    def _calculated_totals(
+        self, operations: list[Operation], start: datetime, end: datetime, currency: str
+    ) -> tuple[dict[str, Vector | dict[str, Vector]], list[datetime]]:
+        """The sums from one `VectorCalculator` per portfolio."""
         # One set of read caches for the whole request: a ticker or a currency pair
         # held in several portfolios is read once, whichever portfolio asks first.
-        prices = CachedPrices(self._prices)
-        fx_rates = CachedFxRates(self._fx_rates)
-        market_data = CachedMarketData(self._market_data, prices, fx_rates)
+        prices, fx_rates, market_data = self._caches()
         _prefetch(prices, operations, start, end)
-
         totals: dict[str, Vector | dict[str, Vector]] = {}
         dates: list[datetime] = []
         for portfolio_operations in _by_portfolio(operations).values():
             calculator = VectorCalculator(
-                portfolio_operations,
-                start,
-                end,
-                market_data,
-                prices,
-                fx_rates,
+                portfolio_operations, start, end, market_data, prices, fx_rates
             )
             dates = calculator.dates()
-            parts = _in_account_currency(calculator, currency)
-            for name in _SUMMED_KEYS:
-                totals[name] = _add(totals.get(name), parts[name])
+            rate = calculator.rate_vector(calculator.base_currency, currency)
+            parts = in_account_currency(calculator, rate, calculator.asset_classes())
+            self._add_parts(totals, parts)
+        return totals, dates
 
+    def _caches(self) -> tuple[CachedPrices, CachedFxRates, CachedMarketData]:
+        prices = CachedPrices(self._prices)
+        fx_rates = CachedFxRates(self._fx_rates)
+        return prices, fx_rates, CachedMarketData(self._market_data, prices, fx_rates)
+
+    @staticmethod
+    def _add_parts(
+        totals: dict[str, Vector | dict[str, Vector]], parts: AccountParts
+    ) -> None:
+        for name in _SUMMED_KEYS:
+            if name in parts:
+                totals[name] = add(totals.get(name), parts[name])
+
+    @staticmethod
+    def _respond(
+        totals: dict[str, Vector | dict[str, Vector]],
+        dates: list[datetime],
+        names: list[str],
+    ) -> PortfolioVectorsResponse:
         value = totals["portfolio_value_vector"]
         net_deposits = totals["net_deposits_vector"]
         assert isinstance(value, np.ndarray) and isinstance(net_deposits, np.ndarray)

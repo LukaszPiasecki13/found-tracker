@@ -9,13 +9,16 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Numeric,
+    SmallInteger,
     String,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.infrastructure.sql.base import Base
+from app.modules.portfolios.domain import SERIES_VERSION
 
 if TYPE_CHECKING:
     from app.modules.assets.models.currencies import Currency
@@ -46,6 +49,14 @@ class Portfolio(Base):
     # Days from this one on are out of date in `portfolios_daily` (ADR-0016);
     # `None`: the stored days are current.
     dirty_from: Mapped[date | None] = mapped_column(Date, nullable=True)
+
+    # The version of the chart series stored for this portfolio (ADR-0025): below
+    # `SERIES_VERSION` they are missing or out of date and are rebuilt from the
+    # first day. A portfolio that existed before the series is 0 (the server
+    # default); a new one starts current.
+    series_version: Mapped[int] = mapped_column(
+        SmallInteger, nullable=False, default=SERIES_VERSION, server_default=text("0")
+    )
 
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(

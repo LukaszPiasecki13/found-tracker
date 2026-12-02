@@ -6,6 +6,7 @@ from app.modules.assets.models import (
     Currency,
     FxRate,
     JobRun,
+    PriceChange,
 )
 from app.modules.core_data.models import User
 from app.modules.portfolios.models import (
@@ -13,6 +14,7 @@ from app.modules.portfolios.models import (
     ImportRow,
     Lot,
     LotConsumption,
+    MarketCursor,
     Operation,
     Portfolio,
     PortfolioDaily,
@@ -31,9 +33,11 @@ __all__ = [
     "JobRun",
     "Lot",
     "LotConsumption",
+    "MarketCursor",
     "Operation",
     "Portfolio",
     "PortfolioDaily",
     "Position",
+    "PriceChange",
     "User",
 ]

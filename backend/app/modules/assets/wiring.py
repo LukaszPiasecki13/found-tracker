@@ -20,6 +20,7 @@ from app.modules.assets.repositories.bond_terms import BondTermsRepository
 from app.modules.assets.repositories.currencies import CurrencyRepository
 from app.modules.assets.repositories.fx_rates import FxRateRepository
 from app.modules.assets.repositories.job_runs import JobRunRepository
+from app.modules.assets.repositories.price_changes import PriceChangeRepository
 from app.modules.assets.repositories.prices import PriceRepository
 from app.modules.assets.services.asset_classes import AssetClassService
 from app.modules.assets.services.assets import AssetService
@@ -29,6 +30,7 @@ from app.modules.assets.services.currencies import CurrencyService
 from app.modules.assets.services.fx_rates import FxRateService
 from app.modules.assets.services.job_runs import DailyRefreshService
 from app.modules.assets.services.market_data import FxSource, MarketDataService
+from app.modules.assets.services.price_changes import PriceChangeService
 from app.modules.assets.services.prices import PriceService
 
 # One cache per process (ADR-0024): a page fires several requests at once and the
@@ -56,11 +58,25 @@ def build_asset_class_service(session: Session) -> AssetClassService:
 
 
 def build_fx_rate_service(session: Session) -> FxRateService:
-    return FxRateService(FxRateRepository(session), CurrencyRepository(session))
+    return FxRateService(
+        FxRateRepository(session),
+        CurrencyRepository(session),
+        PriceChangeRepository(session),
+    )
 
 
 def build_price_service(session: Session) -> PriceService:
-    return PriceService(PriceRepository(session), AssetRepository(session))
+    return PriceService(
+        PriceRepository(session),
+        AssetRepository(session),
+        PriceChangeRepository(session),
+    )
+
+
+def build_price_change_service(session: Session) -> PriceChangeService:
+    """The log of manual price and rate corrections, for whoever derives data from
+    the history and keeps a cursor over it (ADR-0016 item 4)."""
+    return PriceChangeService(PriceChangeRepository(session))
 
 
 def build_currency_service(session: Session) -> CurrencyService:

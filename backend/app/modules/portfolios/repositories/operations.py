@@ -5,7 +5,7 @@ from collections.abc import Collection, Sequence
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import Select, select
+from sqlalchemy import Select, and_, exists, or_, select
 from sqlalchemy.orm import contains_eager, joinedload, selectinload
 
 from app.infrastructure.sql.repository import SQLRepository
@@ -85,6 +85,52 @@ class OperationRepository(SQLRepository):
         for operation in self.session.execute(stmt).scalars():
             history[operation.portfolio_id].append(operation)
         return history
+
+    def owner_has_operations(self, owner_id: int) -> bool:
+        """Whether any of the owner's portfolios has an operation."""
+        stmt = select(
+            exists().where(
+                Operation.portfolio_id == Portfolio.id, Portfolio.owner_id == owner_id
+            )
+        )
+        return bool(self.session.execute(stmt).scalar())
+
+    def portfolio_ids_with_asset(self, asset_id: int) -> list[int]:
+        """The portfolios that ever traded or received income from the asset
+        (any owner's: the caller is a background job, ADR-0016)."""
+        stmt = (
+            select(Operation.portfolio_id)
+            .where(Operation.asset_id == asset_id)
+            .distinct()
+            .order_by(Operation.portfolio_id)
+        )
+        return list(self.session.scalars(stmt))
+
+    def portfolio_ids_with_currency_pair(
+        self, from_currency_id: int, to_currency_id: int
+    ) -> list[int]:
+        """The portfolios whose base currency is one of the pair and that hold an
+        asset quoted in the other one: the ones a change of that rate moves."""
+        stmt = (
+            select(Operation.portfolio_id)
+            .join(Portfolio, Operation.portfolio_id == Portfolio.id)
+            .join(Asset, Operation.asset_id == Asset.id)
+            .where(
+                or_(
+                    and_(
+                        Portfolio.base_currency_id == from_currency_id,
+                        Asset.currency_id == to_currency_id,
+                    ),
+                    and_(
+                        Portfolio.base_currency_id == to_currency_id,
+                        Asset.currency_id == from_currency_id,
+                    ),
+                )
+            )
+            .distinct()
+            .order_by(Operation.portfolio_id)
+        )
+        return list(self.session.scalars(stmt))
 
     def list_by_import_batch(self, import_batch_id: int) -> list[Operation]:
         """The operations an import batch recorded."""
