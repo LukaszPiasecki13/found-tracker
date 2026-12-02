@@ -1,5 +1,5 @@
 import React from 'react';
-import { Card, CardContent, Typography, Box, Skeleton } from '@mui/material';
+import { Card, CardContent, Typography, Box, CircularProgress } from '@mui/material';
 
 interface ChartCardProps {
   title: string;
@@ -32,7 +32,19 @@ const ChartCard: React.FC<ChartCardProps> = ({
       </CardContent>
       <Box sx={{ px: 2, pb: 2, height }}>
         {loading ? (
-          <Skeleton variant="rectangular" width="100%" height="100%" sx={{ borderRadius: 1 }} />
+          <Box
+            role="status"
+            display="flex"
+            flexDirection="column"
+            alignItems="center"
+            justifyContent="center"
+            gap={1}
+            height="100%"
+            color="text.secondary"
+          >
+            <CircularProgress size={28} aria-hidden />
+            <Typography variant="body2">Trwa ładowanie danych…</Typography>
+          </Box>
         ) : error ? (
           <Box
             display="flex"
