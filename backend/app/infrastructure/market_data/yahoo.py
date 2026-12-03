@@ -25,6 +25,13 @@ HISTORY_TTL_SECONDS = 6 * 60 * 60
 # Concurrent history requests: enough to overlap the network waits, few enough
 # not to trip Yahoo's rate limit.
 MAX_CONCURRENT_REQUESTS = 6
+YAHOO_TICKER_ALIASES = {
+    "CNDX.UK": "CNDX.L",
+    "CSPX.UK": "CSPX.L",
+    "XNAS.UK": "XNAS.L",
+    "DTLA.UK": "DTLA.L",
+    "ICOM.UK": "ICOM.L",
+}
 
 
 def _to_decimal(value: object) -> Decimal | None:
@@ -72,12 +79,29 @@ class YahooFinanceProvider:
         )
 
     def _load_quote(self, ticker: str) -> Quote | None:
-        info = self._info(ticker)
+        quote = self._quote_from_info(self._info(ticker), ticker)
+        if quote is not None and quote.price is not None:
+            return quote
+
+        alias = YAHOO_TICKER_ALIASES.get(ticker)
+        if alias is None:
+            return quote
+        alias_quote = self._quote_from_info(
+            self._info(alias), ticker, preserve_ticker=True
+        )
+        if alias_quote is not None and (alias_quote.price is not None or quote is None):
+            return alias_quote
+        return quote
+
+    @staticmethod
+    def _quote_from_info(
+        info: dict[str, Any], ticker: str, *, preserve_ticker: bool = False
+    ) -> Quote | None:
         symbol = info.get("symbol")
         if not symbol:
             return None
         return Quote(
-            symbol=str(symbol),
+            symbol=ticker if preserve_ticker else str(symbol),
             name=_to_text(info.get("longName") or info.get("shortName")),
             exchange=_to_text(info.get("exchange")),
             quote_type=_to_text(info.get("quoteType")),
@@ -121,6 +145,36 @@ class YahooFinanceProvider:
         self, tickers: list[str]
     ) -> tuple[dict[str, Decimal], set[str]]:
         """The last close of each ticker, and the tickers Yahoo answered for."""
+        closes, answered = self._download_symbols(tickers)
+        aliases = {
+            ticker: YAHOO_TICKER_ALIASES[ticker]
+            for ticker in tickers
+            if ticker in YAHOO_TICKER_ALIASES and ticker not in closes
+        }
+        if not aliases:
+            return closes, answered
+
+        requested = set(tickers)
+        retry = list(
+            dict.fromkeys(alias for alias in aliases.values() if alias not in requested)
+        )
+        alias_closes, alias_answered = (
+            self._download_symbols(retry) if retry else ({}, set())
+        )
+        for ticker, alias in aliases.items():
+            if alias in closes:
+                closes[ticker] = closes[alias]
+            elif alias in alias_closes:
+                closes[ticker] = alias_closes[alias]
+            elif ticker in answered and alias in (answered | alias_answered):
+                answered.add(ticker)
+        return closes, answered
+
+    @staticmethod
+    def _download_symbols(
+        tickers: list[str],
+    ) -> tuple[dict[str, Decimal], set[str]]:
+        """The last close of each symbol, and the symbols Yahoo answered for."""
         try:
             frame = yf.download(
                 tickers,
@@ -226,35 +280,48 @@ class YahooFinanceProvider:
 
         Decision DEC-02: Fetch splits from the `Stock Splits` column in the
         history response (with `actions=True`), not from `handle.splits`."""
-        try:
-            handle = yf.Ticker(ticker)
-            # `auto_adjust=False`: a dividend-adjusted close would count a payout
-            # twice next to the dividend operation.
-            # `actions=True`: the `Stock Splits` column carries the splits. The window
-            # reaches today, not just `end`: a split after `end` still rescales the
-            # closes before it (DEC-02, ADR-0015), and the rows from `end` on are
-            # dropped below.
-            frame = handle.history(
-                start=start,
-                end=max(end, utc_today() + timedelta(days=1)),
-                interval="1d",
-                auto_adjust=False,
-                actions=True,
-            )
-            if frame is None or frame.empty or "Close" not in frame.columns:
-                return {}
-            splits = self._splits_from_frame(frame)
-        except Exception as exc:
-            raise MarketDataUnavailableError(
-                f"Could not fetch price history for {ticker}"
-            ) from exc
+        symbols = [ticker]
+        alias = YAHOO_TICKER_ALIASES.get(ticker)
+        if alias is not None:
+            symbols.append(alias)
+        for symbol in symbols:
+            try:
+                # `auto_adjust=False`: a dividend-adjusted close would count a payout
+                # twice next to the dividend operation.
+                # `actions=True`: the `Stock Splits` column carries the splits. The
+                # window
+                # reaches today, not just `end`: a split after `end` still rescales the
+                # closes before it (DEC-02, ADR-0015), and the rows from `end` on are
+                # dropped below.
+                frame = yf.Ticker(symbol).history(
+                    start=start,
+                    end=max(end, utc_today() + timedelta(days=1)),
+                    interval="1d",
+                    auto_adjust=False,
+                    actions=True,
+                )
+            except Exception as exc:
+                raise MarketDataUnavailableError(
+                    f"Could not fetch price history for {ticker}"
+                ) from exc
+            closes = self._close_history_from_frame(frame, start, end)
+            if closes:
+                return closes
+        return {}
 
+    @classmethod
+    def _close_history_from_frame(
+        cls, frame: Any, start: date, end: date
+    ) -> dict[date, Decimal]:
+        if frame is None or frame.empty or "Close" not in frame.columns:
+            return {}
+        splits = cls._splits_from_frame(frame)
         closes: dict[date, Decimal] = {}
         for stamp, value in frame["Close"].items():
-            # Exchange-local calendar day: drop the time zone, keep the wall date.
+            # Keep the exchange-local calendar day; do not convert the time zone.
             day = stamp.date() if isinstance(stamp, datetime) else stamp
             close = _to_decimal(value)
-            # `end` is exclusive by contract, whatever the library returns.
+            # `end` is exclusive regardless of the rows returned by yfinance.
             if close is None or not isinstance(day, date) or not start <= day < end:
                 continue
             for split_day, ratio in splits:

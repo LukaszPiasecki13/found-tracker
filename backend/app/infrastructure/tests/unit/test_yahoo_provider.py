@@ -18,6 +18,7 @@ class FakeTicker:
 
     infos: ClassVar[dict[str, Any]] = {}
     frame: ClassVar[pd.DataFrame | None] = None
+    history_frames: ClassVar[dict[str, pd.DataFrame | None]] = {}
     error: ClassVar[Exception | None] = None
     requested: ClassVar[list[str]] = []
     history_kwargs: ClassVar[dict[str, Any]] = {}
@@ -36,13 +37,14 @@ class FakeTicker:
         FakeTicker.history_kwargs = kwargs
         if FakeTicker.error is not None:
             raise FakeTicker.error
-        return FakeTicker.frame
+        return FakeTicker.history_frames.get(self.symbol, FakeTicker.frame)
 
 
 @pytest.fixture(autouse=True)
 def fake_ticker(monkeypatch: pytest.MonkeyPatch) -> type[FakeTicker]:
     FakeTicker.infos = {}
     FakeTicker.frame = None
+    FakeTicker.history_frames = {}
     FakeTicker.error = None
     FakeTicker.requested = []
     FakeTicker.history_kwargs = {}
@@ -116,6 +118,68 @@ def test_fetch_quote_tolerates_missing_and_non_numeric_fields(
 
 def test_fetch_quote_of_unknown_symbol_is_none(provider: YahooFinanceProvider) -> None:
     assert provider.fetch_quote("NOPE") is None
+
+
+@pytest.mark.parametrize(
+    ("ticker", "yahoo_ticker"),
+    [
+        ("CNDX.UK", "CNDX.L"),
+        ("CSPX.UK", "CSPX.L"),
+        ("XNAS.UK", "XNAS.L"),
+        ("DTLA.UK", "DTLA.L"),
+        ("ICOM.UK", "ICOM.L"),
+    ],
+)
+def test_fetch_quote_uses_a_verified_alias_when_original_is_unknown(
+    provider: YahooFinanceProvider, ticker: str, yahoo_ticker: str
+) -> None:
+    FakeTicker.infos[yahoo_ticker] = {
+        "symbol": yahoo_ticker,
+        "currentPrice": Decimal("12.5"),
+    }
+
+    quote = provider.fetch_quote(ticker)
+
+    assert quote is not None
+    assert quote.symbol == ticker
+    assert quote.price == Decimal("12.5")
+    assert FakeTicker.requested == [ticker, yahoo_ticker]
+
+
+def test_fetch_quote_prefers_a_valid_original_symbol(
+    provider: YahooFinanceProvider,
+) -> None:
+    FakeTicker.infos["CNDX.UK"] = {
+        "symbol": "CNDX.UK",
+        "currentPrice": Decimal("13.0"),
+    }
+
+    quote = provider.fetch_quote("CNDX.UK")
+
+    assert quote is not None
+    assert quote.price == Decimal("13.0")
+    assert FakeTicker.requested == ["CNDX.UK"]
+
+
+def test_fetch_quote_uses_alias_when_original_has_no_usable_price(
+    provider: YahooFinanceProvider,
+) -> None:
+    FakeTicker.infos["CNDX.UK"] = {"symbol": "CNDX.UK", "longName": "Original"}
+    FakeTicker.infos["CNDX.L"] = {
+        "symbol": "CNDX.L",
+        "longName": "Alias",
+        "currentPrice": Decimal("12.5"),
+    }
+
+    quote = provider.fetch_quote("CNDX.UK")
+
+    assert quote is not None
+    assert (quote.symbol, quote.name, quote.price) == (
+        "CNDX.UK",
+        "Alias",
+        Decimal("12.5"),
+    )
+    assert FakeTicker.requested == ["CNDX.UK", "CNDX.L"]
 
 
 def test_fetch_quote_wraps_library_errors(provider: YahooFinanceProvider) -> None:
@@ -212,6 +276,22 @@ def test_fetch_close_history_without_closes_is_empty(
     assert (
         provider.fetch_close_history("AAPL", date(2026, 1, 1), date(2026, 2, 1)) == {}
     )
+
+
+def test_fetch_close_history_uses_alias_when_original_has_no_closes(
+    provider: YahooFinanceProvider,
+) -> None:
+    FakeTicker.history_frames = {
+        "CSPX.UK": pd.DataFrame(),
+        "CSPX.L": pd.DataFrame(
+            {"Close": [799.86]}, index=pd.DatetimeIndex(["2026-01-05"])
+        ),
+    }
+
+    closes = provider.fetch_close_history("CSPX.UK", date(2026, 1, 5), date(2026, 1, 6))
+
+    assert closes == {date(2026, 1, 5): Decimal("799.86")}
+    assert FakeTicker.requested == ["CSPX.UK", "CSPX.L"]
 
 
 def test_fetch_close_history_wraps_library_errors(
@@ -347,6 +427,7 @@ class FakeDownload:
 
     def __init__(self, frame: pd.DataFrame | None = None) -> None:
         self.frame = frame
+        self.frames: list[pd.DataFrame | None] | None = None
         self.error: Exception | None = None
         self.calls: list[list[str]] = []
 
@@ -354,6 +435,8 @@ class FakeDownload:
         self.calls.append(list(tickers))
         if self.error is not None:
             raise self.error
+        if self.frames is not None:
+            return self.frames[len(self.calls) - 1]
         return self.frame
 
 
@@ -375,6 +458,45 @@ def test_fetch_prices_is_one_download_taking_each_tickers_last_close(
 
     assert download.calls == [["AAPL", "CDR.WA", "GONE", "NOPE"]]
     assert prices == {"AAPL": Decimal("190.5"), "CDR.WA": Decimal("251.5")}
+
+
+def test_fetch_prices_uses_alias_when_original_has_no_close(
+    provider: YahooFinanceProvider, download: FakeDownload
+) -> None:
+    download.frames = [
+        _download_frame({"CNDX.UK": []}),
+        _download_frame({"CNDX.L": [1589.2]}),
+    ]
+
+    prices = provider.fetch_prices(["CNDX.UK"])
+
+    assert download.calls == [["CNDX.UK"], ["CNDX.L"]]
+    assert prices == {"CNDX.UK": Decimal("1589.2")}
+
+
+def test_fetch_prices_does_not_use_alias_when_original_has_a_close(
+    provider: YahooFinanceProvider, download: FakeDownload
+) -> None:
+    download.frame = _download_frame({"CNDX.UK": [1590.0]})
+
+    prices = provider.fetch_prices(["CNDX.UK"])
+
+    assert download.calls == [["CNDX.UK"]]
+    assert prices == {"CNDX.UK": Decimal("1590.0")}
+
+
+def test_fetch_prices_reuses_alias_already_in_batch(
+    provider: YahooFinanceProvider, download: FakeDownload
+) -> None:
+    download.frame = _download_frame({"CNDX.UK": [], "CNDX.L": [1589.2]})
+
+    prices = provider.fetch_prices(["CNDX.UK", "CNDX.L"])
+
+    assert download.calls == [["CNDX.UK", "CNDX.L"]]
+    assert prices == {
+        "CNDX.UK": Decimal("1589.2"),
+        "CNDX.L": Decimal("1589.2"),
+    }
 
 
 def test_fetch_prices_without_data_is_empty(

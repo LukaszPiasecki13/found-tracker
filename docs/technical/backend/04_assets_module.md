@@ -1,7 +1,7 @@
 ---
 id: be-assets-module
 status: current
-last_reviewed: 2026-12-01
+last_reviewed: 2026-12-03
 type: mixed
 scope: backend/assets
 applies_to:
@@ -93,6 +93,8 @@ Wzorem waterworks (`core/audit.py` jako port, `infrastructure/storage/` jako ada
 | Wybór adaptera | `assets/wiring.py` → `build_market_data_provider()` | Testy podmieniają tę funkcję (lub wstrzykują fałszywy provider), więc żaden test nie dotyka sieci |
 
 `MarketDataService` zależy wyłącznie od portu. Kursy walut pochodzą z uporządkowanej listy źródeł (`nbp`, potem `yahoo`; port `FxRateProvider`, [ADR-0024](../adr/0024-dane-rynkowe-poza-zadaniem-nbp-batch-cache.md)); adapter Yahoo pobiera ceny zbiorczo i trzyma odpowiedzi w `TtlCache`. Dla `portfolios` wystawia `close_history(ticker, start, end)` i `current_price(ticker)` (komunikacja między modułami przez serwisy — [ADR-0006](../adr/0006-cross-module-wylacznie-przez-serwisy.md)). Adapter Yahoo wywołuje `history(..., auto_adjust=False)` i **cofa korektę splitów**: `Close` w Yahoo jest dopasowany do splitów nawet przy `auto_adjust=False` (po splicie 10:1 wszystkie wcześniejsze zamknięcia są dziesięć razy niższe niż notowania z tamtego dnia; zweryfikowane na DNP.WA i NVDA, `yfinance` 1.3.0). `fetch_close_history` mnoży każde zamknięcie przez splity późniejsze niż jego dzień (z `Ticker.splits`, a gdy ich brak — z kolumny `Stock Splits` okna), więc zwraca ceny **w jednostkach danego dnia**, zgodnie z ADR-0015 („nieskorygowane”). Takie ceny nie zmieniają się, gdy później dojdzie kolejny split. Dywidendy nie korygują ceny (korekta liczyłaby wypłatę drugi raz obok operacji dywidendy). `backfill_closes(assets, start, end)` (historie pobierane równolegle jednym wywołaniem portu) zapisuje tę historię w `assets_price` (źródło `yahoo`, `is_synthetic=false`, idempotentnie — ponowny zapis dnia nadpisuje cenę) — używa jej `portfolios` przy budowie dni TWR ([`05_portfolios_module.md` §6.1](./05_portfolios_module.md#61-zwrot-portfela-twr-i-snapshoty-dzienne)). Wiersze zapisane przed tą zmianą mają ceny skorygowane o splity; nadpisuje je kolejna budowa dni portfela, dla zakresu tej budowy. Dokładność danych dostawcy względem giełdy nie jest weryfikowana.
+
+Adapter Yahoo stosuje jawny allowlist fallbacków opisany w [ADR-0022](../adr/0022-tickery-i-wycena-bez-notowan.md): najpierw odpytuje ticker zapisany w aplikacji, a alias sprawdza dopiero, gdy brakuje użytecznej ceny lub historii. Klucze odpowiedzi i cache pozostają oryginalnymi tickerami; błędy dostawcy są zgłaszane, a nie traktowane jako brak danych.
 
 ## 5. Serwisy (API publiczne)
 
