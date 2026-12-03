@@ -45,7 +45,7 @@ Wiedza dzieli się na **warstwy według roli**. Przy sprzeczności wygrywa warst
 
 ## ADR-y techniczne
 
-Numeracja w `docs/technical/adr/`, niezależna od biznesowych. Status ADR-a żyje w front-matterze (`status:`). ADR-y 0013–0017 i 0019–0020 mają status **Accepted**; 0018 (import), 0021, 0022, 0024, 0025, 0026 oraz 0001–0012 są `Proposed` — status zmienia człowiek.
+Numeracja w `docs/technical/adr/`, niezależna od biznesowych. Status ADR-a żyje w front-matterze (`status:`). ADR-y 0013–0017 i 0019–0020 mają status **Accepted**; 0018 (import), 0021, 0022, 0024, 0025, 0026, 0027 oraz 0001–0012 są `Proposed` — status zmienia człowiek.
 
 | Dokument | Decyzja |
 |---|---|
@@ -75,6 +75,7 @@ Numeracja w `docs/technical/adr/`, niezależna od biznesowych. Status ADR-a żyj
 | [`0024`](./technical/adr/0024-dane-rynkowe-poza-zadaniem-nbp-batch-cache.md) | Żądanie nie czeka na dostawcę: przebudowa snapshotów i backfill w tle, kursy z NBP + fallback Yahoo, zbiorcze pobieranie i cache, cache zapytań we froncie (propozycja) |
 | [`0025`](./technical/adr/0025-serie-wykresow-w-snapshotach-dziennych.md) | Serie wykresów (wartość walorów, wpłaty, koszt, dywidendy) w `portfolios_daily`; wykresy Portfela i konta czytają zapis, kalkulator jako ścieżka zapasowa; korekty cen i kursów przez `assets_price_change` (rozszerza 0016, propozycja) |
 | [`0026`](./technical/adr/0026-agregacja-pozycji-konta-i-waluta-konta.md) | Pozycje całego konta scalane po walorze w backendzie (`GET /portfolios/account-positions`); waluta konta ustawiana przez `PATCH /auth/me`, istnienie waluty sprawdza klucz obcy (odstępstwo od 0013 pkt 5, propozycja) |
+| [`0027`](./technical/adr/0027-saldo-otwarcia-i-data-startu-portfela.md) | Opcjonalna `start_date` Portfela (północ Europe/Warsaw); import zastępuje historię sprzed niej saldem otwarcia (wpłata i zakup na partię FIFO), operacje ręczne sprzed daty są odrzucane (propozycja) |
 
 ## L2 — Kontrakty
 

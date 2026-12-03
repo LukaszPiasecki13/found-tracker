@@ -18,6 +18,7 @@ from app.modules.portfolios.exceptions import (
     ConcurrentChangeError,
     ImportBatchHasEditsError,
     ImportCommitRejectedError,
+    OperationBeforeStartDateError,
     OperationNotFoundError,
     OperationRejectedError,
     PortfolioNotFoundError,
@@ -37,7 +38,9 @@ WHEN = datetime(2026, 1, 2, tzinfo=UTC)
 ASSET_ID = 5
 
 
-def _portfolio(cash: str = "1000", deposited: str = "1000") -> SimpleNamespace:
+def _portfolio(
+    cash: str = "1000", deposited: str = "1000", start_date: date | None = None
+) -> SimpleNamespace:
     return SimpleNamespace(
         id=1,
         owner_id=7,
@@ -45,6 +48,7 @@ def _portfolio(cash: str = "1000", deposited: str = "1000") -> SimpleNamespace:
         cash_balance=D(cash),
         total_deposited=D(deposited),
         dirty_from=None,
+        start_date=start_date,
     )
 
 
@@ -568,7 +572,7 @@ def test_update_changes_fields_and_rebuilds_the_portfolio(
     assert result is buy
     assert (buy.price, buy.fee, buy.notes) == (D("30"), D("2"), None)
     operation_repo.get_owned.assert_called_once_with(2, 7)
-    portfolio_repo.get_owned.assert_called_once_with(1, 7)
+    portfolio_repo.get_owned.assert_called_with(1, 7)
     assert portfolio.cash_balance == D("698")
     assert row.average_buy_price == D("30.2")
     position_repo.update.assert_called_once_with(row)
@@ -1121,3 +1125,236 @@ def test_revert_marks_dirty_from_the_earliest_removed_operation(
     service.revert_import_batch_core(9, 1, 7)
 
     assert portfolio.dirty_from == date(2026, 3, 1)
+
+
+# --- start date: operations before it are refused ---
+
+START = date(2024, 1, 4)
+BEFORE = datetime(2024, 1, 3, 22, 59, 59, tzinfo=UTC)
+AT_START = datetime(2024, 1, 3, 23, 0, 0, tzinfo=UTC)
+
+
+def test_manual_operation_before_the_start_is_rejected(
+    service: OperationService,
+    portfolio_repo: MagicMock,
+    operation_repo: MagicMock,
+    assets: MagicMock,
+    session: MagicMock,
+) -> None:
+    portfolio_repo.get_owned.return_value = _portfolio(start_date=START)
+    request = _request(
+        operation_type="buy",
+        amount=None,
+        ticker="NEW",
+        asset_class="Stock",
+        quantity=1,
+        price=1,
+        operation_date=BEFORE.isoformat(),
+    )
+
+    with pytest.raises(OperationBeforeStartDateError) as exc_info:
+        service.record(request, 7)
+
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.code == "OPERATION_BEFORE_START_DATE"
+    operation_repo.create.assert_not_called()
+    assets.get_or_create_by_ticker.assert_not_called()
+    session.commit.assert_not_called()
+
+
+def test_an_operation_at_the_start_instant_is_accepted(
+    service: OperationService,
+    portfolio_repo: MagicMock,
+    position_repo: MagicMock,
+    operation_repo: MagicMock,
+) -> None:
+    portfolio_repo.get_owned.return_value = _portfolio(start_date=START)
+    position_repo.list_by_portfolio.return_value = []
+
+    service.record(_request(operation_date=AT_START.isoformat()), 7)
+
+    operation_repo.create.assert_called_once()
+
+
+def test_without_a_start_date_any_date_is_accepted(
+    service: OperationService,
+    portfolio_repo: MagicMock,
+    position_repo: MagicMock,
+    operation_repo: MagicMock,
+) -> None:
+    portfolio_repo.get_owned.return_value = _portfolio(start_date=None)
+    position_repo.list_by_portfolio.return_value = []
+
+    service.record(_request(operation_date="1990-01-01"), 7)
+
+    operation_repo.create.assert_called_once()
+
+
+def test_update_to_a_date_before_the_start_is_rejected(
+    service: OperationService,
+    portfolio_repo: MagicMock,
+    operation_repo: MagicMock,
+    session: MagicMock,
+) -> None:
+    history = _history()
+    deposit = history[0]
+    operation_repo.get_owned.return_value = deposit
+    portfolio_repo.get_owned.return_value = _portfolio(start_date=START)
+
+    with pytest.raises(OperationBeforeStartDateError):
+        service.update(
+            1, OperationUpdateRequest(operation_date=BEFORE.replace(tzinfo=None)), 7
+        )
+
+    assert deposit.operation_date == WHEN
+    session.commit.assert_not_called()
+
+
+def test_update_that_leaves_the_date_alone_is_not_checked(
+    service: OperationService,
+    portfolio_repo: MagicMock,
+    position_repo: MagicMock,
+    operation_repo: MagicMock,
+) -> None:
+    history = _history()
+    operation_repo.get_owned.return_value = history[0]
+    operation_repo.list_by_portfolio.return_value = history
+    portfolio_repo.get_owned.return_value = _portfolio(start_date=date(2030, 1, 1))
+    position_repo.list_by_portfolio.return_value = []
+
+    service.update(1, OperationUpdateRequest(notes="n"), 7)
+
+    operation_repo.update.assert_called_once()
+
+
+def test_record_many_core_refuses_a_draft_before_the_start(
+    service: OperationService,
+    portfolio_repo: MagicMock,
+    operation_repo: MagicMock,
+) -> None:
+    portfolio_repo.get_owned.return_value = _portfolio(start_date=START)
+    drafts = [
+        OperationDraft(
+            row_number=11,
+            operation_type="interest",
+            operation_date=AT_START,
+            amount=D("5"),
+            external_ref="src:11",
+        ),
+        OperationDraft(
+            row_number=12,
+            operation_type="interest",
+            operation_date=BEFORE,
+            amount=D("5"),
+            external_ref="src:12",
+        ),
+    ]
+
+    with pytest.raises(ImportCommitRejectedError) as exc_info:
+        service.record_many_core(drafts, 1, 7, import_batch_id=9)
+
+    assert exc_info.value.row_number == 12
+    assert exc_info.value.reason_code == "OPERATION_BEFORE_START_DATE"
+    operation_repo.create_many.assert_not_called()
+
+
+def test_record_many_core_accepts_drafts_from_the_start_on(
+    service: OperationService,
+    portfolio_repo: MagicMock,
+    position_repo: MagicMock,
+    operation_repo: MagicMock,
+) -> None:
+    portfolio_repo.get_owned.return_value = _portfolio(start_date=START)
+    position_repo.list_by_portfolio.return_value = []
+    draft = OperationDraft(
+        row_number=1,
+        operation_type="interest",
+        operation_date=AT_START,
+        amount=D("5"),
+        external_ref="src:1",
+    )
+
+    service.record_many_core([draft], 1, 7, import_batch_id=9)
+
+    operation_repo.create_many.assert_called_once()
+
+
+# --- opening balance helpers ---
+
+
+def test_opening_operations_reads_the_opening_refs_of_an_owned_portfolio(
+    service: OperationService,
+    portfolio_repo: MagicMock,
+    operation_repo: MagicMock,
+) -> None:
+    stored = [_stored("deposit", id=5, amount=D("1"))]
+    operation_repo.list_by_external_ref_prefix.return_value = stored
+
+    result = service.opening_operations(1, 7)
+
+    assert result == stored
+    portfolio_repo.get_owned.assert_called_once_with(1, 7)
+    operation_repo.list_by_external_ref_prefix.assert_called_once_with(1, "opening:")
+
+
+def test_replay_state_folds_only_the_drafts_in_date_order(
+    service: OperationService, operation_repo: MagicMock
+) -> None:
+    later = OperationDraft(
+        row_number=2,
+        operation_type="interest",
+        operation_date=datetime(2024, 1, 5, tzinfo=UTC),
+        amount=D("5"),
+    )
+    earlier = OperationDraft(
+        row_number=1,
+        operation_type="deposit",
+        operation_date=datetime(2024, 1, 4, tzinfo=UTC),
+        amount=D("100"),
+    )
+
+    state = service.replay_state([later, earlier])
+
+    assert state.cash_balance == D("105")
+    operation_repo.list_by_portfolio.assert_not_called()
+
+
+def test_replay_state_books_an_orphan_dividend_as_income(
+    service: OperationService,
+) -> None:
+    deposit = OperationDraft(
+        row_number=1,
+        operation_type="deposit",
+        operation_date=datetime(2024, 1, 4, tzinfo=UTC),
+        amount=D("100"),
+    )
+    dividend = OperationDraft(
+        row_number=2,
+        operation_type="dividend",
+        operation_date=datetime(2024, 1, 5, tzinfo=UTC),
+        asset_id=ASSET_ID,
+        amount=D("10"),
+    )
+
+    state = service.replay_state([deposit, dividend])
+
+    assert state.cash_balance == D("110")
+    assert state.positions == ()
+
+
+def test_replay_state_names_the_row_the_ledger_refused(
+    service: OperationService,
+) -> None:
+    sell = OperationDraft(
+        row_number=7,
+        operation_type="sell",
+        operation_date=datetime(2024, 1, 4, tzinfo=UTC),
+        asset_id=ASSET_ID,
+        quantity=D("1"),
+        price=D("10"),
+    )
+
+    with pytest.raises(OperationRejectedError) as exc_info:
+        service.replay_state([sell])
+
+    assert exc_info.value.row_number == 7

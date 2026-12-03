@@ -1,7 +1,7 @@
 """Routers with mocked services (`dependency_overrides`): routing, auth, the
 error contract, `extra="forbid"`, numbers in JSON and the frontend's payloads."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -36,6 +36,7 @@ from app.modules.portfolios.exceptions import (
     OperationRejectedError,
     PortfolioAlreadyExistsError,
     PortfolioNotFoundError,
+    PortfolioStartDateLockedError,
     RateMissingError,
 )
 from app.modules.portfolios.schemas.account_positions import AccountPositionsResponse
@@ -138,6 +139,7 @@ def _portfolio() -> SimpleNamespace:
         cash_balance=D("799.000"),
         total_deposited=D("1000.000"),
         is_active=True,
+        start_date=None,
         created_at=NOW,
     )
 
@@ -266,6 +268,7 @@ def test_list_returns_valued_summaries_as_numbers(services: Services) -> None:
         "cash_balance": 799.0,
         "total_deposited": 1000.0,
         "is_active": True,
+        "start_date": None,
         "created_at": "2026-01-02T00:00:00Z",
         "positions_value": 1234.5,
         "total_value": 2033.5,
@@ -377,9 +380,58 @@ def test_create_returns_201_with_the_entity(services: Services) -> None:
     assert services.portfolios.create.call_args.kwargs == {"owner_id": 7}
 
 
+def test_the_locked_start_date_is_409_with_code(services: Services) -> None:
+    services.portfolios.update.side_effect = PortfolioStartDateLockedError
+    services.portfolios.create.return_value = SimpleNamespace(
+        **{**vars(_portfolio()), "start_date": date(2024, 1, 4)}
+    )
+    client = build_client(services)
+
+    locked = client.patch("/portfolios/3", json={"start_date": "2024-02-01"})
+    created = client.post(
+        "/portfolios/",
+        json={"name": "Main", "base_currency_id": 1, "start_date": "2024-01-04"},
+    )
+
+    assert locked.status_code == 409
+    assert locked.json()["code"] == "PORTFOLIO_START_DATE_LOCKED"
+    assert created.status_code == 201
+    assert created.json()["start_date"] == "2024-01-04"
+    assert services.portfolios.create.call_args.args[0].start_date == date(2024, 1, 4)
+
+
+@pytest.mark.parametrize("start_date", ["0001-01-01", "1899-12-31"])
+def test_an_unreasonably_early_start_date_is_422(
+    services: Services, start_date: str
+) -> None:
+    client = build_client(services)
+
+    created = client.post(
+        "/portfolios/",
+        json={"name": "Main", "base_currency_id": 1, "start_date": start_date},
+    )
+    patched = client.patch("/portfolios/3", json={"start_date": start_date})
+
+    assert created.status_code == 422
+    assert patched.status_code == 422
+    services.portfolios.create.assert_not_called()
+    services.portfolios.update.assert_not_called()
+
+
+def test_a_portfolio_without_a_start_date_returns_null(services: Services) -> None:
+    services.portfolios.create.return_value = _portfolio()
+
+    response = build_client(services).post(
+        "/portfolios/", json={"name": "Main", "base_currency_id": 1}
+    )
+
+    assert response.json()["start_date"] is None
+
+
 @pytest.mark.parametrize(
     "payload",
     [
+        {"name": "Main", "base_currency_id": 1, "start_date": "not-a-date"},
         {"name": "Main", "base_currency_id": 1, "owner_id": 8},
         {"name": "", "base_currency_id": 1},
         {"name": "x" * 101, "base_currency_id": 1},

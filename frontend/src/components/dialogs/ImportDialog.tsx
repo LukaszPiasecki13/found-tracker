@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   Alert,
   Box,
+  Chip,
   Button,
   CircularProgress,
   Dialog,
@@ -29,6 +30,7 @@ import {
 } from '../../hooks/useImports';
 import { getErrorMessage } from '../../lib/errors';
 import { ImportRowsTable } from '../import/ImportRowsTable';
+import { summarizeImportRows } from '../import/importSummary';
 import { ReconciliationReportCard } from '../import/ReconciliationReportCard';
 import type { ImportBatchSummary, ImportPreview } from '../../types/api';
 
@@ -128,6 +130,7 @@ const ImportDialog: React.FC<ImportDialogProps> = ({ open, onClose, pocketId }) 
     preview?.rows.some((row) => row.row_status === 'error' || row.row_status === 'unrecognized') ??
     false;
   const alreadyImported = preview !== null && preview.existing_batch_id !== null;
+  const summary = preview ? summarizeImportRows(preview.rows) : null;
   // The ledger refuses the file as a whole (e.g. a sell beyond the holdings): the confirm
   // would fail with the same message the reconciliation card already shows.
   const hasLedgerError = Boolean(preview?.reconciliation?.ledger_error);
@@ -209,6 +212,18 @@ const ImportDialog: React.FC<ImportDialogProps> = ({ open, onClose, pocketId }) 
                 <Alert severity="warning" sx={{ mb: 2 }}>
                   Plik zawiera wiersze z błędami lub nierozpoznane — nie można go zatwierdzić.
                 </Alert>
+              )}
+
+              {summary && (
+                <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mb: 2 }}>
+                  <Chip label={`Do zapisu: ${summary.toSave}`} color="success" size="small" />
+                  <Chip label={`Duplikaty: ${summary.duplicates}`} size="small" />
+                  <Chip
+                    label={`Pominięte przed startem: ${summary.skippedBeforeStart}`}
+                    size="small"
+                  />
+                  <Chip label={`Saldo otwarcia: ${summary.opening}`} color="info" size="small" />
+                </Box>
               )}
 
               <ReconciliationReportCard reconciliation={preview.reconciliation} />

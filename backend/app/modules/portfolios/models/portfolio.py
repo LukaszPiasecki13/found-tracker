@@ -46,6 +46,11 @@ class Portfolio(Base):
         Numeric(18, 3), nullable=False, default=Decimal("0")
     )
 
+    # The first day the portfolio's history is tracked from; `None`: no cut-off.
+    # Set while the portfolio is empty (the opening balance stands in for what
+    # came before).
+    start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+
     # Days from this one on are out of date in `portfolios_daily` (ADR-0016);
     # `None`: the stored days are current.
     dirty_from: Mapped[date | None] = mapped_column(Date, nullable=True)

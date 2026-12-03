@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -11,6 +11,7 @@ from app.modules.portfolios.exceptions import (
     PortfolioAlreadyExistsError,
     PortfolioCurrencyLockedError,
     PortfolioNotFoundError,
+    PortfolioStartDateLockedError,
     UnknownCurrencyError,
 )
 from app.modules.portfolios.schemas.portfolios import (
@@ -78,6 +79,7 @@ def _portfolio(positions: list | None = None, **overrides: object) -> SimpleName
         "cash_balance": D("100.000"),
         "total_deposited": D("400.000"),
         "is_active": True,
+        "start_date": None,
         "created_at": NOW,
         "updated_at": NOW,
         "positions": positions or [],
@@ -141,9 +143,84 @@ def test_create_stores_an_empty_portfolio_and_commits(
 
     assert result is created
     portfolio_repo.create.assert_called_once_with(
-        owner_id=7, name="Main", base_currency_id=1
+        owner_id=7, name="Main", base_currency_id=1, start_date=None
     )
     session.commit.assert_called_once()
+
+
+def test_start_date_can_be_set_on_an_empty_portfolio(
+    service: PortfolioService, portfolio_repo: MagicMock
+) -> None:
+    portfolio_repo.find_by_owner_and_name.return_value = None
+    portfolio_repo.create.return_value = _portfolio()
+    empty = _portfolio(start_date=None)
+    portfolio_repo.get_owned.return_value = empty
+    portfolio_repo.has_operations.return_value = False
+    portfolio_repo.update.side_effect = lambda entity: entity
+
+    service.create(
+        PortfolioCreateRequest(
+            name="Main", base_currency_id=1, start_date=date(2024, 1, 4)
+        ),
+        7,
+    )
+    updated = service.update(
+        1, PortfolioUpdateRequest(start_date=date(2024, 1, 4)), owner_id=7
+    )
+
+    assert portfolio_repo.create.call_args.kwargs["start_date"] == date(2024, 1, 4)
+    assert updated.start_date == date(2024, 1, 4)
+
+
+def test_start_date_cannot_change_with_operations(
+    service: PortfolioService, portfolio_repo: MagicMock, session: MagicMock
+) -> None:
+    portfolio = _portfolio(start_date=date(2024, 1, 4))
+    portfolio_repo.get_owned.return_value = portfolio
+    portfolio_repo.has_operations.return_value = True
+    order = MagicMock()
+    order.attach_mock(portfolio_repo.lock_owned, "lock_owned")
+    order.attach_mock(portfolio_repo.has_operations, "has_operations")
+
+    with pytest.raises(PortfolioStartDateLockedError) as exc_info:
+        service.update(
+            1, PortfolioUpdateRequest(start_date=date(2024, 2, 1)), owner_id=7
+        )
+
+    assert exc_info.value.status_code == 409
+    assert exc_info.value.code == "PORTFOLIO_START_DATE_LOCKED"
+    assert [call[0] for call in order.mock_calls[:2]] == [
+        "lock_owned",
+        "has_operations",
+    ]
+    assert portfolio.start_date == date(2024, 1, 4)
+    portfolio_repo.update.assert_not_called()
+    session.commit.assert_not_called()
+
+
+def test_the_same_start_date_is_a_no_op_even_with_operations(
+    service: PortfolioService, portfolio_repo: MagicMock
+) -> None:
+    portfolio = _portfolio(start_date=date(2024, 1, 4))
+    portfolio_repo.get_owned.return_value = portfolio
+    portfolio_repo.has_operations.return_value = True
+
+    service.update(1, PortfolioUpdateRequest(start_date=date(2024, 1, 4)), owner_id=7)
+
+    portfolio_repo.update.assert_called_once_with(portfolio)
+
+
+def test_a_null_start_date_leaves_the_value_alone(
+    service: PortfolioService, portfolio_repo: MagicMock
+) -> None:
+    portfolio = _portfolio(start_date=date(2024, 1, 4))
+    portfolio_repo.get_owned.return_value = portfolio
+    portfolio_repo.has_operations.return_value = True
+
+    service.update(1, PortfolioUpdateRequest(start_date=None), owner_id=7)
+
+    assert portfolio.start_date == date(2024, 1, 4)
+    portfolio_repo.lock_owned.assert_not_called()
 
 
 def test_create_rejects_a_duplicate_name_with_409(

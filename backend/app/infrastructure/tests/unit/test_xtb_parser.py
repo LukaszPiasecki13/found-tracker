@@ -204,6 +204,55 @@ def test_trade_with_an_unreadable_comment_is_an_issue(parser: XtbParser) -> None
     assert len(result.issues) == 1
 
 
+@pytest.mark.parametrize(
+    ("source_type", "ticker", "comment", "amount", "quantity", "price"),
+    [
+        (
+            "Stock purchase",
+            "CNDX.UK",
+            "OPEN BUY CNDX.UK 1 @ 159.00",
+            -159,
+            D("1"),
+            D("159.00"),
+        ),
+        (
+            "Stock sell",
+            "MSFT.US",
+            "CLOSE BUY MSFT.US 2/5 @ 521.00",
+            1042,
+            D("2"),
+            D("521.00"),
+        ),
+    ],
+)
+def test_trade_comment_may_include_ticker_before_quantity(
+    parser: XtbParser,
+    source_type: str,
+    ticker: str,
+    comment: str,
+    amount: float,
+    quantity: Decimal,
+    price: Decimal,
+) -> None:
+    rows = [
+        cash_row(
+            source_type,
+            datetime(2026, 1, 1),
+            amount,
+            id_=1,
+            ticker=ticker,
+            comment=comment,
+            position_id="9",
+        )
+    ]
+
+    result = parser.parse(build_xtb_report(rows))
+
+    assert result.issues == []
+    assert len(result.rows) == 1
+    assert (result.rows[0].quantity, result.rows[0].price) == (quantity, price)
+
+
 def test_expectations_come_from_the_other_sheets(parser: XtbParser) -> None:
     expectations = parser.parse(build_xtb_report()).expectations
 

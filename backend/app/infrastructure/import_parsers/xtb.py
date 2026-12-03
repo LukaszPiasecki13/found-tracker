@@ -72,9 +72,10 @@ _EXPECTED_SIGN = {
     "sell": True,
     "dividend": True,
 }
-# "OPEN BUY 84 @ 40.710", "CLOSE BUY 40/84 @ 40.730", "CLOSE BUY 0.67 @ 495.00"
+# "OPEN BUY CNDX.UK 1 @ 159.00", "CLOSE BUY 40/84 @ 40.730"
 _TRADE_COMMENT = re.compile(
     r"^\s*(?P<phase>OPEN|CLOSE)\s+(?:BUY|SELL)\s+"
+    r"(?:[A-Z0-9][A-Z0-9._-]*\s+)?"
     r"(?P<quantity>\d+(?:\.\d+)?)(?:\s*/\s*\d+(?:\.\d+)?)?\s*@\s*"
     r"(?P<price>\d+(?:\.\d+)?)",
     re.IGNORECASE,

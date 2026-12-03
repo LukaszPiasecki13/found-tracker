@@ -1,15 +1,16 @@
 """Importing an XTB report end to end: real HTTP, real database, a synthetic
 report built in memory (no bank file). Needs a database migrated to head."""
 
-from datetime import datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.utils import utc_today
 from app.infrastructure.tests.xtb_report import (
     COMPLETE_CASH_TOTAL,
     COMPLETE_ROWS,
@@ -22,7 +23,13 @@ from app.infrastructure.tests.xtb_report import (
 from app.modules.assets import wiring as assets_wiring
 from app.modules.assets.models import Asset, AssetClass, Currency
 from app.modules.assets.tests.fakes import FakeMarketDataProvider
-from app.modules.portfolios.models import ImportBatch, Operation
+from app.modules.portfolios import entrypoints
+from app.modules.portfolios.models import (
+    ImportBatch,
+    Operation,
+    Portfolio,
+    PortfolioDaily,
+)
 
 D = Decimal
 COMPLETE_STATUSES = ["ok"] * 8
@@ -59,14 +66,22 @@ class Api:
         self.client = client
         self.headers = headers
 
-    def portfolio(self, name: str, currency_id: int) -> int:
-        response = self.client.post(
-            "/portfolios/",
-            headers=self.headers,
-            json={"name": name, "base_currency_id": currency_id},
-        )
+    def portfolio(
+        self, name: str, currency_id: int, start_date: str | None = None
+    ) -> int:
+        body: dict[str, Any] = {"name": name, "base_currency_id": currency_id}
+        if start_date is not None:
+            body["start_date"] = start_date
+        response = self.client.post("/portfolios/", headers=self.headers, json=body)
         assert response.status_code == 201, response.text
         return int(response.json()["id"])
+
+    def set_start_date(self, portfolio_id: int, start_date: str) -> Any:
+        return self.client.patch(
+            f"/portfolios/{portfolio_id}",
+            headers=self.headers,
+            json={"start_date": start_date},
+        )
 
     def preview(self, portfolio_id: int, content: bytes) -> Any:
         """What importing the file would do; stores nothing."""
@@ -495,3 +510,197 @@ def test_a_split_found_in_the_position_sheets_makes_the_later_sells_valid(
     assert [(op.asset_id, op.ratio) for op in stored] == [
         (xtb_assets["DNP.WA"].id, D("10"))
     ]
+
+
+# --- a portfolio with a start date: earlier history becomes an opening balance ---
+
+# 2026-01-12 starts at 2026-01-11T23:00Z (midnight in Warsaw). Before it the
+# report holds the 5000 deposit and the 10 DNP shares bought for 400.
+START_DATE = "2026-01-12"
+OPENING_AT = datetime(2026, 1, 11, 23, tzinfo=UTC)
+
+
+@pytest.fixture
+def started_id(api: Api, integration_data: Any, seeded_currency: Currency) -> int:
+    name = integration_data.value("start")
+    return api.portfolio(name, seeded_currency.id, START_DATE)
+
+
+def _is_opening(operation: Operation) -> bool:
+    return (operation.external_ref or "").startswith("opening:")
+
+
+def _operations(session: Session, portfolio_id: int) -> list[Operation]:
+    session.expire_all()
+    return list(
+        session.scalars(
+            select(Operation)
+            .where(Operation.portfolio_id == portfolio_id)
+            .order_by(Operation.operation_date, Operation.id)
+        )
+    )
+
+
+def test_import_with_a_start_date_commits_the_opening_and_reconciles(
+    api: Api,
+    started_id: int,
+    xtb_assets: dict[str, Asset],
+    integration_session: Session,
+) -> None:
+    report = build_xtb_report()
+
+    previewed = api.preview(started_id, report)
+
+    assert previewed.status_code == 200, previewed.text
+    preview = previewed.json()
+    assert [row["row_status"] for row in preview["rows"]] == [
+        "ok",
+        "ok",
+        "skip",
+        "skip",
+        *["ok"] * 6,
+    ]
+    assert preview["reconciliation"]["matched"] is True, preview["reconciliation"]
+    imported = api.import_file(started_id, report)
+    assert imported.status_code == 201, imported.text
+    assert imported.json()["reconciliation"]["matched"] is True
+
+    operations = _operations(integration_session, started_id)
+    assert operations[0].operation_type == "deposit"
+    assert operations[0].operation_date == OPENING_AT
+    opening = [op for op in operations if _is_opening(op)]
+    assert len(opening) == 2
+    detail = api.detail(started_id)
+    assert detail["start_date"] == START_DATE
+    assert D(str(detail["cash_balance"])) == COMPLETE_CASH_TOTAL
+    assert D(str(detail["total_deposited"])) == COMPLETE_TOTAL_DEPOSITED
+    held = {p["asset_id"]: p["quantity"] for p in detail["positions"]}
+    assert held == {
+        xtb_assets["DNP.WA"].id: 6,
+        xtb_assets["ETFBM40TR.WA"].id: 2,
+    }
+
+
+def test_a_file_extending_the_first_records_only_the_new_rows(
+    api: Api,
+    started_id: int,
+    xtb_assets: dict[str, Asset],
+    integration_session: Session,
+) -> None:
+    assert api.import_file(started_id, build_xtb_report()).status_code == 201
+    extra = cash_row("Deposit", datetime(2026, 1, 28), 50, id_=9, comment="Deposit")
+    second_file = build_xtb_report([*COMPLETE_ROWS, extra], cash_total=4356.40)
+
+    second = api.preview(started_id, second_file)
+
+    statuses = _statuses(second.json())
+    assert statuses[:2] == ["duplicate", "duplicate"]
+    assert statuses[2:4] == ["skip", "skip"]
+    assert statuses.count("ok") == 1
+    assert api.import_file(started_id, second_file).status_code == 201
+    operations = _operations(integration_session, started_id)
+    opening = [op for op in operations if _is_opening(op)]
+    assert len(opening) == 2
+    assert D(str(api.detail(started_id)["cash_balance"])) == D("4356.40")
+
+
+def test_a_manual_operation_before_the_start_is_400_with_a_code(
+    api: Api, started_id: int
+) -> None:
+    before = api.client.post(
+        "/portfolios/operations",
+        headers=api.headers,
+        json={
+            "portfolio_id": started_id,
+            "operation_type": "deposit",
+            "amount": 10,
+            "operation_date": "2026-01-11T22:59:59",
+        },
+    )
+    at_start = api.client.post(
+        "/portfolios/operations",
+        headers=api.headers,
+        json={
+            "portfolio_id": started_id,
+            "operation_type": "deposit",
+            "amount": 10,
+            "operation_date": "2026-01-11T23:00:00",
+        },
+    )
+
+    assert before.status_code == 400, before.text
+    assert before.json()["code"] == "OPERATION_BEFORE_START_DATE"
+    assert at_start.status_code == 201, at_start.text
+
+
+def test_revert_then_set_the_start_date_and_reimport(
+    api: Api,
+    portfolio_id: int,
+    xtb_assets: dict[str, Asset],
+    integration_session: Session,
+) -> None:
+    report = build_xtb_report()
+    first = api.import_file(portfolio_id, report)
+    assert first.status_code == 201, first.text
+    locked = api.set_start_date(portfolio_id, START_DATE)
+    assert locked.status_code == 409
+    assert locked.json()["code"] == "PORTFOLIO_START_DATE_LOCKED"
+
+    assert api.action(portfolio_id, first.json()["id"], "revert").status_code == 200
+    assert api.set_start_date(portfolio_id, START_DATE).status_code == 200
+    again = api.import_file(portfolio_id, report)
+
+    assert again.status_code == 201, again.text
+    assert again.json()["reconciliation"]["matched"] is True
+    detail = api.detail(portfolio_id)
+    assert D(str(detail["cash_balance"])) == COMPLETE_CASH_TOTAL
+    assert D(str(detail["total_deposited"])) == COMPLETE_TOTAL_DEPOSITED
+    operations = _operations(integration_session, portfolio_id)
+    assert operations[0].operation_date == OPENING_AT
+
+
+def _daily_span(session: Session, portfolio_id: int) -> tuple[date, date, int]:
+    """The first and last day stored for the portfolio and how many days."""
+    session.expire_all()
+    first, last, count = session.execute(
+        select(
+            func.min(PortfolioDaily.day),
+            func.max(PortfolioDaily.day),
+            func.count(),
+        ).where(PortfolioDaily.portfolio_id == portfolio_id)
+    ).one()
+    return first, last, count
+
+
+def test_the_series_starts_at_the_opening_after_a_reimport(
+    api: Api,
+    portfolio_id: int,
+    xtb_assets: dict[str, Asset],
+    integration_session: Session,
+    _offline_market_data: Any,
+) -> None:
+    day = date(2026, 1, 1)
+    while day <= utc_today() + timedelta(days=1):
+        for ticker in xtb_assets:
+            _offline_market_data.history.setdefault(ticker, {})[day] = D("40")
+        day += timedelta(days=1)
+    owner_id = integration_session.scalar(
+        select(Portfolio.owner_id).where(Portfolio.id == portfolio_id)
+    )
+    report = build_xtb_report()
+    first = api.import_file(portfolio_id, report)
+    assert first.status_code == 201, first.text
+    entrypoints.refresh_snapshots(owner_id)
+    before = _daily_span(integration_session, portfolio_id)
+    assert before[0] == date(2026, 1, 10)
+
+    assert api.action(portfolio_id, first.json()["id"], "revert").status_code == 200
+    assert api.set_start_date(portfolio_id, START_DATE).status_code == 200
+    assert api.import_file(portfolio_id, report).status_code == 201
+    entrypoints.refresh_snapshots(owner_id)
+
+    # The opening is midnight in Warsaw: the 11th in UTC. Nothing of the first
+    # import's earlier days is left, and the days run without a gap.
+    first_day, last_day, count = _daily_span(integration_session, portfolio_id)
+    assert first_day == date(2026, 1, 11)
+    assert count == (last_day - first_day).days + 1

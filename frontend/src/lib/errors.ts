@@ -21,6 +21,8 @@ export const ERROR_MESSAGES: Record<string, string> = {
   PORTFOLIO_NOT_FOUND: 'Nie znaleziono portfela',
   PORTFOLIO_ALREADY_EXISTS: 'Portfel o tej nazwie już istnieje',
   PORTFOLIO_CURRENCY_LOCKED: 'Walutę portfela można zmienić tylko przed pierwszą operacją',
+  PORTFOLIO_START_DATE_LOCKED: 'Datę startu portfela można zmienić tylko przed pierwszą operacją',
+  OPERATION_BEFORE_START_DATE: 'Data operacji jest sprzed daty startu portfela',
   MIXED_BASE_CURRENCIES: 'Portfele mają różne waluty bazowe — nie można ich zsumować',
   OPERATION_NOT_FOUND: 'Nie znaleziono operacji',
   RATE_MISSING: 'Brak kursu waluty jednego z portfeli — nie można policzyć widoku zbiorczego',

@@ -394,6 +394,80 @@ test.describe('import of a BOŚ CSV into a portfolio', () => {
   });
 });
 
+test.describe('import into a portfolio with a start date', () => {
+  // 2024-01-04 starts at 2024-01-03T23:00Z (midnight in Warsaw): the first two rows of the
+  // file (deposit 02.01, MSFT buy 03.01) fall before it and become one opening balance.
+  const START_DATE = '2024-01-04';
+
+  test('rows before the start are skipped, the opening is booked and the end state matches', async ({
+    api,
+    appPage,
+  }) => {
+    const name = uniqueName('Import start');
+    const portfolio = await api.createPortfolio(name, 'PLN', START_DATE);
+    const dialog = await openImportDialog(appPage, name);
+
+    await chooseFile(appPage, cleanFile());
+
+    await expect(dialog.getByText('Raport zgodności')).toBeVisible();
+    await expect(dialog.getByText('Do zapisu: 3')).toBeVisible();
+    await expect(dialog.getByText('Pominięte przed startem: 2')).toBeVisible();
+    await expect(dialog.getByText('Saldo otwarcia: 2')).toBeVisible();
+    await expect(previewRows(dialog)).toHaveCount(CLEAN_ROWS.length + 2 + 1); // + opening + header
+    await expect(dialog.getByRole('cell', { name: 'Saldo otwarcia' })).toHaveCount(2);
+
+    await dialog.getByRole('button', { name: 'Zatwierdź import' }).click();
+
+    await expect(appPage.getByText('Import zatwierdzony pomyślnie')).toBeVisible();
+    const after = await portfolioView(api, portfolio.id);
+    expect(after.cash_balance).toBe(CLEAN_CASH);
+    expect(after.total_deposited).toBe(CLEAN_DEPOSITED);
+    expect(after.positions.find((p) => p.asset.ticker === 'MSFT')?.quantity).toBe(MSFT_LEFT);
+    expect(after.positions.find((p) => p.asset.ticker === 'AAPL')?.quantity).toBe(5);
+    const operations = await operationsOf(api, name);
+    expect(operations).toHaveLength(CLEAN_ROWS.length - 2 + 2); // 3 after the start + opening
+  });
+
+  test('a manual operation before the start is refused with its code', async ({ api }) => {
+    const portfolio = await api.createPortfolio(uniqueName('Before start'), 'PLN', START_DATE);
+
+    const refused = await api.request.post(`${API_URL}/portfolios/operations`, {
+      headers: { Authorization: `Bearer ${api.token}` },
+      data: {
+        portfolio_id: portfolio.id,
+        operation_type: 'deposit',
+        amount: 100,
+        operation_date: '2024-01-02T12:00:00.000Z',
+      },
+    });
+
+    expect(refused.status()).toBe(400);
+    expect(((await refused.json()) as ErrorBody).code).toBe('OPERATION_BEFORE_START_DATE');
+    await api.operation(portfolio.id, {
+      operation_type: 'deposit',
+      operation_date: '2024-01-05T12:00:00.000Z',
+      amount: 100,
+    });
+  });
+
+  test('a file extending the first marks the opening rows as duplicates', async ({ api }) => {
+    const portfolio = await api.createPortfolio(uniqueName('Import extend'), 'PLN', START_DATE);
+    await importFile(api, portfolio.id, cleanFile('first.csv'));
+    const extended = bosCsv('extended.csv', [
+      ...CLEAN_ROWS,
+      '12.01.2024;IKE 111111;PLN;Przelew do DM BOŚ;500',
+    ]);
+
+    const preview = await send(api, 'preview', portfolio.id, extended);
+
+    expect(preview.status()).toBe(200);
+    const rows = ((await preview.json()) as { rows: BatchRowView[] }).rows;
+    const opening = rows.filter((row) => row.row_number < 0);
+    expect(opening.map((row) => row.row_status)).toEqual(['duplicate', 'duplicate']);
+    expect(rows.filter((row) => row.row_status === 'ok')).toHaveLength(1);
+  });
+});
+
 test.describe('import error paths', () => {
   test('a file over 10 MB is refused with 413', async ({ api }) => {
     const name = uniqueName('Import too large');

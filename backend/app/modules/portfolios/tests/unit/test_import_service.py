@@ -2,7 +2,7 @@
 upload -> review -> confirm -> revert pipeline, without a file format or a
 database. The service must work for any `ImportParser` (AC-15)."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
@@ -18,7 +18,7 @@ from app.core.import_parser import (
     ParseIssue,
     ParseResult,
 )
-from app.modules.portfolios.domain import LedgerState, PositionState
+from app.modules.portfolios.domain import LedgerState, PortfolioLedger, PositionState
 from app.modules.portfolios.exceptions import (
     ConcurrentChangeError,
     ImportAlreadyUploadedError,
@@ -36,11 +36,13 @@ from app.modules.portfolios.services.import_mapping import (
     app_ticker,
     dedup_key,
     derived_fx_rate,
+    row_payload,
 )
 from app.modules.portfolios.services.imports import (
     MAX_IMPORT_FILE_BYTES,
     ImportService,
 )
+from app.modules.portfolios.services.operations import OperationService
 
 D = Decimal
 WHEN = datetime(2026, 1, 10, 10, tzinfo=UTC)
@@ -104,6 +106,7 @@ def parser() -> FakeParser:
 def operations() -> MagicMock:
     mock = MagicMock()
     mock.existing_external_refs.return_value = set()
+    mock.opening_operations.return_value = []
     mock.preview_state.return_value = LedgerState()
     return mock
 
@@ -118,7 +121,9 @@ def assets() -> MagicMock:
 
 @pytest.fixture
 def portfolios() -> MagicMock:
-    return MagicMock()
+    mock = MagicMock()
+    mock.get_owned.return_value = SimpleNamespace(start_date=None)
+    return mock
 
 
 @pytest.fixture
@@ -788,7 +793,9 @@ def test_confirm_creates_missing_assets_with_the_files_class(
     assets: MagicMock,
     portfolios: MagicMock,
 ) -> None:
-    portfolios.get_owned.return_value = SimpleNamespace(id=1, base_currency_id=3)
+    portfolios.get_owned.return_value = SimpleNamespace(
+        id=1, base_currency_id=3, start_date=None
+    )
     created = SimpleNamespace(id=77, archived_at=None)
     assets.get_or_create_by_ticker.return_value = created
     parser.result = ParseResult(
@@ -821,7 +828,9 @@ def test_confirm_refuses_an_asset_that_turns_out_archived(
     portfolios: MagicMock,
     session: MagicMock,
 ) -> None:
-    portfolios.get_owned.return_value = SimpleNamespace(id=1, base_currency_id=3)
+    portfolios.get_owned.return_value = SimpleNamespace(
+        id=1, base_currency_id=3, start_date=None
+    )
     assets.get_or_create_by_ticker.return_value = SimpleNamespace(
         id=77, archived_at=WHEN
     )
@@ -893,3 +902,352 @@ def test_a_split_row_is_recorded_though_it_moves_no_cash(
         ("buy", None),
         ("split", D("10.000000")),
     ]
+
+
+# --- a portfolio with a start date: skipped history and the opening balance ---
+
+START = date(2026, 1, 10)
+BOUNDARY = datetime(2026, 1, 9, 23, tzinfo=UTC)
+DEPOSIT_REF = "opening:2026-01-10:cash"
+BUY_REF = "opening:2026-01-10:DNP.WA:1"
+
+
+def _day(day: int) -> datetime:
+    return datetime(2026, 1, day, tzinfo=UTC)
+
+
+def _before_the_start() -> list[ParsedRow]:
+    """Cash 1000, then 10 shares at 40: what is left is 600 cash and the 10 shares."""
+    return [
+        _row(1, "deposit", operation_date=_day(5), amount=D("1000")),
+        _buy(2, operation_date=_day(6)),
+    ]
+
+
+def _after_the_start() -> list[ParsedRow]:
+    return [
+        _row(3, "interest", operation_date=_day(12), amount=D("5")),
+        _buy(4, operation_date=_day(12), quantity=D("5"), amount=D("200")),
+    ]
+
+
+@pytest.fixture
+def started(portfolios: MagicMock, operations: MagicMock) -> OperationService:
+    """The portfolio has a start date; the ledger the importer asks is the real one."""
+    portfolios.get_owned.return_value = SimpleNamespace(
+        id=1, base_currency_id=3, start_date=START
+    )
+    operation_repo = MagicMock()
+    operation_repo.list_by_portfolio.return_value = []
+    ledger = OperationService(
+        MagicMock(),
+        MagicMock(),
+        operation_repo,
+        MagicMock(),
+        PortfolioLedger(),
+        MagicMock(),
+    )
+    operations.replay_state.side_effect = ledger.replay_state
+    operations.dividends_without_position.side_effect = (
+        ledger.dividends_without_position
+    )
+    operations.preview_state.side_effect = ledger.preview_state
+    return ledger
+
+
+def _rows(response: Any) -> dict[int, Any]:
+    return {row.row_number: row for row in response.rows}
+
+
+def _stored_opening(**overrides: Any) -> list[SimpleNamespace]:
+    deposit = {
+        "external_ref": DEPOSIT_REF,
+        "amount": D("1000.00"),
+        "quantity": D("0"),
+        "price": D("0"),
+        "fx_rate": D("1"),
+    }
+    buy = {
+        "external_ref": BUY_REF,
+        "amount": D("400.00"),
+        "quantity": D("10"),
+        "price": D("40"),
+        "fx_rate": D("1"),
+    }
+    return [SimpleNamespace(**{**deposit, **overrides}), SimpleNamespace(**buy)]
+
+
+def test_rows_before_the_start_are_skipped_with_a_reason(
+    service: ImportService, parser: FakeParser, started: OperationService
+) -> None:
+    parser.result = ParseResult(rows=[*_before_the_start(), *_after_the_start()])
+
+    response = _preview(service)
+
+    assert _statuses(response) == {
+        -2: "ok",
+        -1: "ok",
+        1: "skip",
+        2: "skip",
+        3: "ok",
+        4: "ok",
+    }
+    rows = _rows(response)
+    for number in (1, 2):
+        assert rows[number].payload["skip_reason"] == "before_start_date"
+        assert rows[number].message.startswith("Before the portfolio start date")
+        assert rows[number].asset_id is None
+    assert "skip_reason" not in rows[3].payload
+    deposit, buy = rows[-2].payload, rows[-1].payload
+    assert (deposit["operation_type"], D(deposit["amount"])) == ("deposit", D("1000"))
+    assert deposit["external_ref"] == DEPOSIT_REF
+    assert buy["external_ref"] == BUY_REF
+    assert (D(buy["quantity"]), D(buy["price"]), D(buy["fx_rate"])) == (
+        D("10"),
+        D("40"),
+        D("1"),
+    )
+    assert (buy["ticker"], buy["exchange_hint"]) == ("DNP.PL", "PL")
+    assert rows[-1].asset_id == DNP.id
+
+
+def test_opening_rows_precede_the_file_rows_in_the_drafts(
+    service: ImportService,
+    parser: FakeParser,
+    operations: MagicMock,
+    started: OperationService,
+) -> None:
+    parser.result = ParseResult(rows=[*_before_the_start(), *_after_the_start()])
+    operations.record_many_core.return_value = [SimpleNamespace(id=i) for i in range(4)]
+
+    _upload(service)
+
+    drafts = operations.record_many_core.call_args.args[0]
+    assert [d.row_number for d in drafts] == [-2, -1, 3, 4]
+    assert drafts[0].operation_type == "deposit"
+    assert {d.operation_date for d in drafts[:2]} == {BOUNDARY}
+    assert [d.external_ref for d in drafts[:2]] == [DEPOSIT_REF, BUY_REF]
+    assert drafts[1].asset_id == DNP.id
+
+
+def test_opening_payload_keys_match_a_parsed_row(
+    service: ImportService, parser: FakeParser, started: OperationService
+) -> None:
+    parser.result = ParseResult(rows=[*_before_the_start(), *_after_the_start()])
+
+    rows = _rows(_preview(service))
+
+    expected = set(row_payload(_row(1)))
+    assert set(rows[-2].payload) - {"skip_reason"} == expected
+    assert set(rows[-1].payload) - {"skip_reason"} == expected
+
+
+def test_a_parse_issue_still_blocks_the_commit(
+    service: ImportService,
+    parser: FakeParser,
+    operations: MagicMock,
+    started: OperationService,
+) -> None:
+    parser.result = ParseResult(
+        rows=[*_before_the_start(), *_after_the_start()],
+        issues=[ParseIssue(row_number=9, message="unreadable", raw={"a": "b"})],
+    )
+
+    assert _statuses(_preview(service))[9] == "unrecognized"
+    with pytest.raises(ImportUnresolvedRowsError) as exc_info:
+        _upload(service)
+
+    assert exc_info.value.row_numbers == [9]
+    operations.record_many_core.assert_not_called()
+
+
+def test_unrecognized_row_before_the_start_stays_out_of_the_balance(
+    service: ImportService, parser: FakeParser, started: OperationService
+) -> None:
+    unknown = _row(2, "bogus", operation_date=_day(6), amount=D("77"))
+    parser.result = ParseResult(
+        rows=[_before_the_start()[0], unknown, _buy(3, operation_date=_day(7))]
+    )
+
+    response = _preview(service)
+
+    rows = _rows(response)
+    assert rows[2].row_status == "skip"
+    assert "was: Unknown operation type" in rows[2].message
+    assert D(rows[-2].payload["amount"]) == D("1000")
+    assert _statuses(response)[3] == "skip"
+
+
+def test_a_dividend_after_the_start_sees_the_opening_position(
+    service: ImportService, parser: FakeParser, started: OperationService
+) -> None:
+    dividend = _row(
+        5,
+        "dividend",
+        operation_date=_day(12),
+        ticker="DNP.PL",
+        exchange_hint="PL",
+        amount=D("6"),
+    )
+    parser.result = ParseResult(rows=[*_before_the_start(), dividend])
+
+    row = _rows(_preview(service))[5]
+
+    assert row.payload["operation_type"] == "dividend"
+    assert row.asset_id == DNP.id
+
+
+def test_a_dividend_of_a_position_closed_before_the_start_is_income(
+    service: ImportService, parser: FakeParser, started: OperationService
+) -> None:
+    sell = _row(
+        3,
+        "sell",
+        operation_date=_day(7),
+        ticker="DNP.PL",
+        exchange_hint="PL",
+        quantity=D("10"),
+        price=D("45"),
+        amount=D("450"),
+    )
+    dividend = _row(
+        5,
+        "dividend",
+        operation_date=_day(12),
+        ticker="DNP.PL",
+        exchange_hint="PL",
+        amount=D("6"),
+    )
+    parser.result = ParseResult(rows=[*_before_the_start(), sell, dividend])
+
+    rows = _rows(_preview(service))
+
+    assert rows[5].payload["operation_type"] == "interest"
+    assert D(rows[-1].payload["amount"]) == D("1050")
+    assert -2 not in rows
+
+
+def test_the_history_before_the_start_the_ledger_refuses_is_reported(
+    service: ImportService, parser: FakeParser, started: OperationService
+) -> None:
+    sell = _row(
+        1,
+        "sell",
+        operation_date=_day(5),
+        ticker="DNP.PL",
+        exchange_hint="PL",
+        quantity=D("1"),
+        price=D("40"),
+        amount=D("40"),
+    )
+    parser.result = ParseResult(rows=[sell, *_after_the_start()])
+
+    with pytest.raises(OperationRejectedError) as exc_info:
+        _preview(service)
+
+    assert exc_info.value.row_number == 1
+
+
+def test_the_reconciliation_matches_with_the_opening_balance(
+    service: ImportService, parser: FakeParser, started: OperationService
+) -> None:
+    parser.result = ParseResult(
+        rows=[*_before_the_start(), *_after_the_start()],
+        expectations=ImportExpectations(
+            open_positions={"DNP.PL": D("15")}, cash_total=D("405")
+        ),
+    )
+
+    report = _preview(service).reconciliation
+
+    assert report.matched
+    assert report.differences == []
+    assert report.ledger_error is None
+
+
+def test_the_row_at_the_start_instant_is_a_regular_row(
+    service: ImportService, parser: FakeParser, started: OperationService
+) -> None:
+    at_start = _row(3, "interest", operation_date=BOUNDARY, amount=D("5"))
+    parser.result = ParseResult(rows=[*_before_the_start(), at_start])
+
+    rows = _rows(_preview(service))
+
+    assert rows[3].row_status == "ok"
+    assert "skip_reason" not in rows[3].payload
+
+
+def test_without_a_start_date_nothing_is_skipped_and_nothing_opened(
+    service: ImportService, parser: FakeParser
+) -> None:
+    parser.result = ParseResult(rows=[*_before_the_start(), *_after_the_start()])
+
+    response = _preview(service)
+
+    assert set(_statuses(response).values()) == {"ok"}
+    assert sorted(_statuses(response)) == [1, 2, 3, 4]
+
+
+def test_a_second_file_extending_the_first_marks_the_opening_duplicate(
+    service: ImportService,
+    parser: FakeParser,
+    operations: MagicMock,
+    started: OperationService,
+) -> None:
+    operations.opening_operations.return_value = _stored_opening()
+    parser.result = ParseResult(rows=[*_before_the_start(), *_after_the_start()])
+
+    response = _preview(service)
+
+    rows = _rows(response)
+    assert [rows[-2].row_status, rows[-1].row_status] == ["duplicate", "duplicate"]
+    assert rows[-2].message == "Already recorded"
+    assert _statuses(response)[3] == "ok"
+    assert not any(r.row_status == "ok" and r.row_number < 0 for r in response.rows)
+
+
+def test_a_changed_pre_start_history_warns_and_overwrites_nothing(
+    service: ImportService,
+    parser: FakeParser,
+    operations: MagicMock,
+    started: OperationService,
+) -> None:
+    operations.opening_operations.return_value = _stored_opening(amount=D("900.00"))
+    parser.result = ParseResult(rows=[*_before_the_start(), *_after_the_start()])
+
+    rows = _rows(_preview(service))
+
+    assert rows[-2].message == "Opening balance differs from the stored one"
+    assert rows[-2].row_status == "duplicate"
+    assert rows[-1].row_status == "duplicate"
+
+
+def test_an_opening_row_the_store_lacks_is_skipped_not_added(
+    service: ImportService,
+    parser: FakeParser,
+    operations: MagicMock,
+    started: OperationService,
+) -> None:
+    operations.opening_operations.return_value = _stored_opening()[:1]
+    parser.result = ParseResult(rows=[*_before_the_start(), *_after_the_start()])
+
+    rows = _rows(_preview(service))
+
+    assert rows[-2].row_status == "duplicate"
+    assert rows[-1].row_status == "skip"
+    assert "already has an opening balance" in rows[-1].message
+    assert "skip_reason" not in rows[-1].payload
+
+
+def test_a_file_with_nothing_before_the_start_opens_nothing_and_does_not_warn(
+    service: ImportService,
+    parser: FakeParser,
+    operations: MagicMock,
+    started: OperationService,
+) -> None:
+    operations.opening_operations.return_value = _stored_opening()
+    parser.result = ParseResult(rows=_after_the_start())
+
+    response = _preview(service)
+
+    assert sorted(_statuses(response)) == [3, 4]

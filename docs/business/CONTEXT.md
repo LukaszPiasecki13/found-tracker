@@ -1,7 +1,7 @@
 ---
 id: business-context
 status: current
-last_reviewed: 2026-10-04
+last_reviewed: 2026-12-02
 
 type: reference
 scope: business/vocabulary
@@ -18,6 +18,14 @@ FundTracker to osobista aplikacja do śledzenia inwestycji finansowych (akcje i 
 **Portfel** (`portfolios_portfolio`)
 Jeden rachunek maklerski użytkownika ([ADR 0001](adr/0001-portfel-jest-rachunkiem.md)): nazwa, waluta bazowa, salda gotówki, suma wpłat, informacyjne etykiety `account_type` i `broker`. Użytkownik może mieć wiele portfeli; nazwa jest unikalna w obrębie właściciela. W części frontendu (`Pocket*`, `PocketsList`) nazywany `Pocket`.
 _Unikać_: Pocket (poza frontendem do czasu zmiany nazw), konto, wallet
+
+**Data startu portfela** (`portfolios_portfolio.start_date`)
+Opcjonalna data, od której portfel śledzi historię; ustawiana w pustym portfelu. Granicą jest północ tego dnia w Europe/Warsaw. Operacje wcześniejsze niż granica są odrzucane, a import zastępuje je Saldem otwarcia.
+_Unikać_: data otwarcia, data założenia
+
+**Saldo otwarcia**
+Wpłata i zakup na każdą otwartą partię FIFO, które import zapisuje zamiast historii sprzed Daty startu portfela. Oddaje gotówkę i pozycje z początku śledzenia; zysk zrealizowany sprzed startu w nim nie występuje.
+_Unikać_: stan początkowy, bilans otwarcia
 
 **Pozycja** (`portfolios_position`)
 Stan posiadania jednego waloru w jednym portfelu: ilość, średnia cena zakupu, średni kurs walutowy, łączne opłaty i dywidendy. Pozycja jest **wynikiem** historii Operacji, nie danymi źródłowymi — można ją odbudować z Operacji. Unikalna na parę (Portfel, Walor); pozycja o ilości 0 jest usuwana.

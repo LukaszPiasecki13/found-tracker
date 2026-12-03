@@ -132,13 +132,21 @@ class PortfolioRepository(SQLRepository):
             raise PortfolioNotFoundError
         return portfolio
 
-    def create(self, *, owner_id: int, name: str, base_currency_id: int) -> Portfolio:
+    def create(
+        self,
+        *,
+        owner_id: int,
+        name: str,
+        base_currency_id: int,
+        start_date: date | None = None,
+    ) -> Portfolio:
         """Create an empty, active portfolio; refreshed so the server-side
         timestamps are loaded."""
         portfolio = Portfolio(
             owner_id=owner_id,
             name=name,
             base_currency_id=base_currency_id,
+            start_date=start_date,
             cash_balance=0,
             total_deposited=0,
             is_active=True,

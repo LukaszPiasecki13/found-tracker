@@ -101,6 +101,8 @@ export interface Pocket {
   cash_balance: number;
   total_deposited: number;
   is_active: boolean;
+  // First day the history is tracked from (YYYY-MM-DD); null: no cut-off.
+  start_date: string | null;
   created_at: string;
   updated_at: string;
   // Null when a position has no currency rate (see rate_missing).
@@ -253,6 +255,7 @@ export interface RegisterRequest {
 export interface CreatePocketRequest {
   name: string;
   base_currency_id: number;
+  start_date?: string;
 }
 
 export interface CreateOperationRequest {
@@ -274,6 +277,7 @@ export interface CreateOperationRequest {
 export interface UpdatePocketRequest {
   name?: string;
   base_currency_id?: number;
+  start_date?: string;
 }
 
 export interface UpdateOperationRequest {
@@ -318,11 +322,15 @@ export interface ImportRowPayload {
   quantity?: string;
   price?: string;
   fee?: string;
+  fx_rate?: string;
+  ratio?: string | null;
   ticker?: string | null;
   exchange_hint?: string | null;
   notes?: string;
   external_ref?: string;
   asset_class?: string | null;
+  // Set on a row skipped because it falls before the portfolio's start date.
+  skip_reason?: 'before_start_date';
 }
 
 export interface ImportRow {

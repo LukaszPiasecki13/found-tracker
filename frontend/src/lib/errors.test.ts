@@ -74,3 +74,15 @@ describe('isClientError', () => {
     expect(isClientError(new Error('x'))).toBe(false);
   });
 });
+
+describe('start date error codes', () => {
+  it.each(['PORTFOLIO_START_DATE_LOCKED', 'OPERATION_BEFORE_START_DATE'])(
+    'knows %s, so the message does not fall back to the status',
+    (code) => {
+      expect(ERROR_MESSAGES[code]).toBeTruthy();
+      expect(getErrorMessage(httpError(409, { code, detail: 'English detail' }))).toBe(
+        ERROR_MESSAGES[code]
+      );
+    }
+  );
+});

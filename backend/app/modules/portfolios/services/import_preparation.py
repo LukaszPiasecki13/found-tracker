@@ -5,6 +5,7 @@ every row - OK, duplicate, skipped, unrecognized - without storing anything.
 import hashlib
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 from typing import Any
 
@@ -25,6 +26,7 @@ from app.modules.portfolios.services.import_mapping import (
     pseudo_asset_ids,
     row_payload,
 )
+from app.modules.portfolios.services.import_opening import apply_start_date
 from app.modules.portfolios.services.operations import OperationService
 
 _ZERO = Decimal("0")
@@ -54,13 +56,31 @@ class ImportPreparer:
         self._parsers = tuple(parsers)
 
     def prepare(
-        self, portfolio_id: int, owner_id: int, filename: str, content: bytes
+        self,
+        portfolio_id: int,
+        owner_id: int,
+        filename: str,
+        content: bytes,
+        start_date: date | None = None,
     ) -> PreparedImport:
-        """The file parsed and its rows classified. Raises
-        ImportParserUnknownError, ImportParseError."""
+        """The file parsed and its rows classified; with a `start_date`, the rows
+        before it are skipped and the portfolio's opening balance joins them
+        (`import_opening.py`). Raises ImportParserUnknownError, ImportParseError,
+        OperationRejectedError (the history before the start breaks a ledger
+        rule)."""
         parser = self._parser_for(filename, content)
         result = parser.parse(content)
-        rows = self._build_rows(portfolio_id, result)
+        file_rows, unreadable = self._build_rows(portfolio_id, result)
+        opening = (
+            []
+            if start_date is None
+            else apply_start_date(
+                self._operations, portfolio_id, owner_id, start_date, file_rows
+            )
+        )
+        rows = sorted(
+            [*file_rows, *opening, *unreadable], key=lambda row: row.row_number
+        )
         self._book_orphan_dividends_as_income(portfolio_id, owner_id, rows)
         return PreparedImport(
             parser_id=parser.parser_id,
@@ -75,7 +95,10 @@ class ImportPreparer:
                 return parser
         raise ImportParserUnknownError
 
-    def _build_rows(self, portfolio_id: int, result: ParseResult) -> list[ImportRow]:
+    def _build_rows(
+        self, portfolio_id: int, result: ParseResult
+    ) -> tuple[list[ImportRow], list[ImportRow]]:
+        """The rows of the file, and apart the ones the parser could not read."""
         existing = self._operations.existing_external_refs(
             portfolio_id, [row.external_ref for row in result.rows]
         )
@@ -93,7 +116,7 @@ class ImportPreparer:
             if row.row_status == ImportRowStatus.OK:
                 seen.add(parsed.external_ref)
             rows.append(row)
-        rows += [
+        unreadable = [
             ImportRow(
                 row_number=issue.row_number,
                 row_status=ImportRowStatus.UNRECOGNIZED.value,
@@ -102,7 +125,10 @@ class ImportPreparer:
             )
             for issue in result.issues
         ]
-        return sorted(rows, key=lambda row: row.row_number)
+        return (
+            sorted(rows, key=lambda row: row.row_number),
+            sorted(unreadable, key=lambda row: row.row_number),
+        )
 
     def _book_orphan_dividends_as_income(
         self, portfolio_id: int, owner_id: int, rows: list[ImportRow]

@@ -62,6 +62,14 @@ class PortfolioCurrencyLockedError(ConflictError):
         )
 
 
+class PortfolioStartDateLockedError(ConflictError):
+    def __init__(self) -> None:
+        super().__init__(
+            "Start date cannot change once the portfolio has operations",
+            code="PORTFOLIO_START_DATE_LOCKED",
+        )
+
+
 # --- Bad request (400): references in the body ---
 
 
@@ -100,6 +108,16 @@ class OperationRejectedError(BadRequestError):
         self.operation_id: int | None = None
         # Set by `OperationService.preview_state`: the draft row refused.
         self.row_number: int | None = None
+
+
+class OperationBeforeStartDateError(BadRequestError):
+    """The operation falls before the portfolio's start date."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Operation date is before the portfolio start date",
+            code="OPERATION_BEFORE_START_DATE",
+        )
 
 
 # --- Bad request (400): portfolio vector parameters ---

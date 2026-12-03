@@ -1,6 +1,6 @@
 """Pydantic schemas for portfolios."""
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -13,6 +13,9 @@ from app.modules.portfolios.schemas.positions import (
     RoundedPercent,
     RoundedValue,
 )
+
+# Earliest accepted start date; far earlier ones overflow the UTC conversion.
+MIN_START_DATE = date(1900, 1, 1)
 
 # --- Requests ---
 
@@ -28,16 +31,18 @@ class PortfolioCreateRequest(BaseModel):
 
     name: str = Field(min_length=1, max_length=100)
     base_currency_id: int = Field(gt=0)
+    start_date: date | None = Field(default=None, ge=MIN_START_DATE)
 
 
 class PortfolioUpdateRequest(BaseModel):
-    """Same body for PUT and PATCH. Both columns are NOT NULL: an explicit
-    `null` means "leave as is"."""
+    """Same body for PUT and PATCH. An explicit `null` means "leave as is" for
+    every field, so a start date, once set, cannot be cleared."""
 
     model_config = ConfigDict(extra="forbid")
 
     name: str | None = Field(default=None, min_length=1, max_length=100)
     base_currency_id: int | None = Field(default=None, gt=0)
+    start_date: date | None = Field(default=None, ge=MIN_START_DATE)
 
 
 # --- Responses ---
@@ -55,6 +60,7 @@ class PortfolioResponse(BaseModel):
     cash_balance: DecimalNumber
     total_deposited: DecimalNumber
     is_active: bool
+    start_date: date | None = None
     created_at: datetime | None = None
 
 

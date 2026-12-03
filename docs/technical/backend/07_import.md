@@ -1,7 +1,7 @@
 ---
 id: be-import
 status: current
-last_reviewed: 2026-11-28
+last_reviewed: 2026-12-03
 type: mixed
 scope: backend/import
 applies_to:
@@ -10,6 +10,8 @@ applies_to:
   - backend/app/modules/portfolios/services/imports.py
   - backend/app/modules/portfolios/services/import_preparation.py
   - backend/app/modules/portfolios/services/import_mapping.py
+  - backend/app/modules/portfolios/services/import_opening.py
+  - backend/app/modules/portfolios/domain/opening.py
   - backend/app/modules/portfolios/api/imports.py
   - backend/app/modules/portfolios/repositories/imports.py
   - backend/app/modules/portfolios/models/import_batch.py
@@ -53,7 +55,9 @@ Plik jest wysyłany dwa razy (podgląd, import): serwer niczego nie przechowuje 
 
 Wszystko jest scoped do właściciela; cudzy portfel lub paczka → 404. Metoda serwisu nazywa się `confirm` (test architektury zabrania wywołań `.commit(` poza granicą transakcji).
 
-**Statusy wiersza:** `ok` (do zapisania; nieznane walory będą utworzone przy zatwierdzeniu), `duplicate` (operacja z tym `external_ref` już jest w portfelu), `unrecognized` (nieznany typ, brak tickera, zarchiwizowany walor, wiersz nieczytelny dla parsera), `error` (zarezerwowany; dziś żaden wiersz go nie dostaje), `skip` (kwota 0 — nic do zapisania). Zatwierdzenie blokują tylko `unrecognized` i `error` (409 `IMPORT_UNRESOLVED_ROWS`); `duplicate` i `skip` są pomijane.
+**Statusy wiersza:** `ok` (do zapisania; nieznane walory będą utworzone przy zatwierdzeniu), `duplicate` (operacja z tym `external_ref` już jest w portfelu), `unrecognized` (nieznany typ, brak tickera, zarchiwizowany walor, wiersz nieczytelny dla parsera), `error` (zarezerwowany; dziś żaden wiersz go nie dostaje), `skip` (kwota 0 — nic do zapisania, albo wiersz sprzed daty startu Portfela, wtedy `payload.skip_reason = "before_start_date"`). Zatwierdzenie blokują tylko `unrecognized` i `error` (409 `IMPORT_UNRESOLVED_ROWS`); `duplicate` i `skip` są pomijane.
+
+**Saldo otwarcia ([ADR-0027](../adr/0027-saldo-otwarcia-i-data-startu-portfela.md)).** Gdy Portfel ma `start_date`, wiersze pliku sprzed północy tego dnia (Europe/Warsaw) są `skip`, a to, co po nich zostało (gotówka i otwarte partie FIFO), księguje się jako wiersze o ujemnych numerach: wpłata i zakup na partię, z `external_ref` `opening:<data>:…` i datą równą granicy. Gdy Portfel ma już takie operacje, wiersze otwarcia są `duplicate` albo `skip`, a różnicę wartości pokazuje komunikat pierwszego z nich; nic nie jest nadpisywane. Nieczytelny wiersz (`ParseIssue`) dalej blokuje zatwierdzenie.
 
 **Transakcje (ADR-0001, ADR-0008):** `ImportService` trzyma `transaction()` swojego repozytorium i woła rdzenie bez commitu `OperationService.record_many_core` / `revert_import_batch_core`. Odrzucenie przez księgę (np. brak środków) → 400 `IMPORT_COMMIT_REJECTED` z numerem wiersza źródła; nic nie jest zapisane. Wyścig na unikalnym `external_ref` → 409 `CONCURRENT_CHANGE`.
 
@@ -66,7 +70,7 @@ Operacje powstają z arkusza `Cash Operations` (źródło prawdy); jedynym wyją
 | Typ w XTB | Wynik | Uwagi |
 |---|---|---|
 | `Deposit` / `Withdrawal` | `deposit` / `withdrawal` | kwota bezwzględna; znak musi się zgadzać (wpłata +, wypłata −), inaczej wiersz `unrecognized` |
-| `Stock purchase` / `Stock sell` | `buy` / `sell` | ilość i cena z `Comment` (`OPEN BUY 84 @ 40.710`, `CLOSE BUY 40/84 @ 40.730` — przy `40/84` ilością jest 40); kwota z kolumny `Amount` |
+| `Stock purchase` / `Stock sell` | `buy` / `sell` | ilość i cena z `Comment` (`OPEN BUY 84 @ 40.710` lub `OPEN BUY CNDX.UK 1 @ 159.00`; opcjonalny ticker może wystąpić przed ilością; przy `CLOSE BUY 40/84 @ 40.730` ilością jest 40); kwota z kolumny `Amount` |
 | `Dividend` | `dividend` | z walorem (ticker); gdy w dniu wypłaty nie ma otwartej pozycji (księga by odrzuciła), `ImportService` księguje ją jako `interest` bez waloru z komunikatem i notatką „Dividend TICKER: …” |
 | `Free funds interest`, `Free funds interest tax`, `Withholding tax`, `SEC fee`, `Close trade` (CFD), `Swap` (CFD), `Correction` | `interest` gdy kwota > 0, `fee` gdy < 0 | gotówka bez waloru; notatka „Typ \| TICKER \| komentarz”. Nazwy typów znaczą tu „przychód / koszt gotówkowy”. Bez tych wierszy saldo konta nie zgadza się z brokerem, a księga odrzuca zakupy i wypłaty finansowane CFD i odsetkami |
 | transfer pozycji w `Closed Positions` (komentarz „… Transfer Out”) | `split` | wiersz bez gotówki (`amount` 0), `ratio` = ilość pozycji otwartych przez transfer ÷ ilość zamkniętych; patrz niżej |
@@ -108,5 +112,6 @@ Operacje powstają z arkusza `Cash Operations` (źródło prawdy); jedynym wyją
 | Typy operacji | — | nowe `interest`, `fee` (odsetki i podatek od odsetek nie są depozytem ani dywidendą) |
 | Raport zgodności | — | dodany (§4); działa też dla podglądu (walory, które dopiero powstaną, mają w replayu ujemne id zastępcze) |
 | Fallback `dedup_key` | porównanie hasza | hasz jest zapisywany w wierszu, ale deduplikacja działa po `external_ref` (porównanie po haszu uznałoby dwie identyczne, legalne operacje za duplikat) |
+| Data startu Portfela | — | wiersze sprzed daty startu są pomijane, a historię zastępuje saldo otwarcia (`services/import_opening.py`, `domain/opening.py`); odstępstwa i ograniczenia: [ADR-0027](../adr/0027-saldo-otwarcia-i-data-startu-portfela.md) |
 | Frontend | — | brak UI importu; lista operacji nie zna typów `interest`/`fee` |
 | Migracja | `alembic revision --autogenerate` | do wygenerowania na lokalnej bazie (nie ma jej w tym środowisku) |

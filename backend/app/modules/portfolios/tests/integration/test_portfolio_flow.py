@@ -465,3 +465,71 @@ def test_portfolio_and_operation_updates_ignore_null_and_reject_unknown_currency
     )
     assert updated.status_code == 200, updated.text
     assert D(str(updated.json()["amount"])) == D("100")
+
+
+def test_start_date_is_stored_returned_and_locked_by_operations(
+    integration_client: TestClient,
+    auth_headers: dict[str, str],
+    integration_data: Any,
+    seeded_currency: Currency,
+) -> None:
+    api = Api(integration_client, auth_headers)
+    created = api.post(
+        "/portfolios/",
+        {
+            "name": integration_data.value("sd"),
+            "base_currency_id": seeded_currency.id,
+            "start_date": "2025-01-02",
+        },
+    )
+    assert created.status_code == 201, created.text
+    portfolio_id = created.json()["id"]
+    assert created.json()["start_date"] == "2025-01-02"
+    assert api.detail(portfolio_id)["start_date"] == "2025-01-02"
+
+    # Empty: the date moves; a null leaves it alone.
+    moved = api.patch(f"/portfolios/{portfolio_id}", {"start_date": "2025-01-03"})
+    assert moved.json()["start_date"] == "2025-01-03"
+    kept = api.patch(f"/portfolios/{portfolio_id}", {"start_date": None})
+    assert kept.json()["start_date"] == "2025-01-03"
+
+    before = api.operation(
+        portfolio_id,
+        operation_type="deposit",
+        amount=10,
+        operation_date=_when(1, 9),
+    )
+    assert before.status_code == 400
+    assert before.json()["code"] == "OPERATION_BEFORE_START_DATE"
+    assert (
+        api.operation(
+            portfolio_id,
+            operation_type="deposit",
+            amount=10,
+            operation_date=_when(3, 9),
+        ).status_code
+        == 201
+    )
+
+    locked = api.patch(f"/portfolios/{portfolio_id}", {"start_date": "2025-01-04"})
+    assert locked.status_code == 409
+    assert locked.json()["code"] == "PORTFOLIO_START_DATE_LOCKED"
+    same = api.patch(f"/portfolios/{portfolio_id}", {"start_date": "2025-01-03"})
+    assert same.status_code == 200, same.text
+
+
+def test_a_portfolio_without_a_start_date_returns_null(
+    integration_client: TestClient,
+    auth_headers: dict[str, str],
+    integration_data: Any,
+    seeded_currency: Currency,
+) -> None:
+    api = Api(integration_client, auth_headers)
+
+    created = api.post(
+        "/portfolios/",
+        {"name": integration_data.value("nsd"), "base_currency_id": seeded_currency.id},
+    )
+
+    assert created.status_code == 201, created.text
+    assert created.json()["start_date"] is None

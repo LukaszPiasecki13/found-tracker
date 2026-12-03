@@ -201,10 +201,12 @@ class ImportService:
         self, portfolio_id: int, owner_id: int, filename: str, content: bytes
     ) -> PreparedImport:
         """Check ownership and size, then parse and classify; touches nothing."""
-        self._portfolios.get_owned(portfolio_id, owner_id)
+        portfolio = self._portfolios.get_owned(portfolio_id, owner_id)
         if len(content) > MAX_IMPORT_FILE_BYTES:
             raise ImportFileTooLargeError(MAX_IMPORT_FILE_BYTES)
-        return self._preparer.prepare(portfolio_id, owner_id, filename, content)
+        return self._preparer.prepare(
+            portfolio_id, owner_id, filename, content, portfolio.start_date
+        )
 
     # --- Assets ---
 

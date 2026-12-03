@@ -22,6 +22,7 @@ const pocket = (overrides: Partial<Pocket>): Pocket => ({
   cash_balance: 0,
   total_deposited: 0,
   is_active: true,
+  start_date: null,
   created_at: '2024-01-01',
   updated_at: '2024-01-01',
   ...overrides,

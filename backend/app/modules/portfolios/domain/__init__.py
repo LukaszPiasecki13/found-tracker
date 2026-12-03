@@ -46,6 +46,13 @@ from app.modules.portfolios.domain.ledger import (
     PortfolioLedger,
     PositionState,
 )
+from app.modules.portfolios.domain.opening import (
+    OpeningBalance,
+    OpeningBuy,
+    opening_balance,
+    precedes_start,
+    start_boundary,
+)
 from app.modules.portfolios.domain.series import (
     SERIES_VERSION,
     DailySeriesBuilder,
@@ -95,6 +102,8 @@ __all__ = [
     "LotConsumption",
     "MissingPriceError",
     "MissingSeriesInputError",
+    "OpeningBalance",
+    "OpeningBuy",
     "OperationInput",
     "OperationType",
     "PortfolioDomainError",
@@ -107,6 +116,9 @@ __all__ = [
     "Rates",
     "SeriesRow",
     "external_flow",
+    "opening_balance",
+    "precedes_start",
     "return_pct",
+    "start_boundary",
     "twr_method",
 ]

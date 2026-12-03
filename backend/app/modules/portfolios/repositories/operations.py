@@ -153,6 +153,21 @@ class OperationRepository(SQLRepository):
         )
         return {ref for ref in self.session.execute(stmt).scalars() if ref}
 
+    def list_by_external_ref_prefix(
+        self, portfolio_id: int, prefix: str
+    ) -> list[Operation]:
+        """The portfolio's operations whose `external_ref` starts with `prefix`
+        (matched literally), in the order they were stored."""
+        stmt = (
+            select(Operation)
+            .where(
+                Operation.portfolio_id == portfolio_id,
+                Operation.external_ref.startswith(prefix, autoescape=True),
+            )
+            .order_by(Operation.id.asc())
+        )
+        return list(self.session.execute(stmt).scalars())
+
     def find_owned(self, operation_id: int, owner_id: int) -> Operation | None:
         """The operation if it belongs to one of the owner's portfolios."""
         stmt = (

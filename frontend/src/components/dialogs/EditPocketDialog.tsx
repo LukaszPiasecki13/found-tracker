@@ -24,6 +24,7 @@ interface EditPocketDialogProps {
 const EditPocketDialog: React.FC<EditPocketDialogProps> = ({ pocket, onClose, onSaved }) => {
   const [name, setName] = useState(pocket.name);
   const [baseCurrency, setBaseCurrency] = useState<number | ''>(pocket.base_currency.id);
+  const [startDate, setStartDate] = useState(pocket.start_date ?? '');
   const { data: currencies, isLoading: currenciesLoading } = useCurrencies();
   const { data: operations } = useOperations(pocket.name);
   const updatePocketMutation = useUpdatePocket();
@@ -31,8 +32,13 @@ const EditPocketDialog: React.FC<EditPocketDialogProps> = ({ pocket, onClose, on
   // The stored amounts are in the base currency and are not converted, so it can only
   // change while the portfolio has no operations (the backend enforces the same rule).
   const currencyLocked = (operations?.length ?? 0) > 0;
+  // Same rule for the start date; once set it cannot be cleared (an empty value means
+  // "unchanged" to the backend).
+  const startDateLocked = currencyLocked;
+  const startDateCleared = pocket.start_date !== null && startDate === '';
   const trimmedName = name.trim();
-  const isValid = trimmedName.length > 0 && trimmedName.length <= 100 && baseCurrency !== '';
+  const isValid =
+    trimmedName.length > 0 && trimmedName.length <= 100 && baseCurrency !== '' && !startDateCleared;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -47,6 +53,9 @@ const EditPocketDialog: React.FC<EditPocketDialogProps> = ({ pocket, onClose, on
     }
     if (baseCurrency !== pocket.base_currency.id) {
       changes.base_currency_id = baseCurrency;
+    }
+    if (startDate !== '' && startDate !== pocket.start_date) {
+      changes.start_date = startDate;
     }
     if (Object.keys(changes).length === 0) {
       onClose();
@@ -105,6 +114,24 @@ const EditPocketDialog: React.FC<EditPocketDialogProps> = ({ pocket, onClose, on
                 ))
               )}
             </TextField>
+
+            <TextField
+              type="date"
+              label="Data startu"
+              value={startDate}
+              onChange={(e) => setStartDate(e.target.value)}
+              fullWidth
+              disabled={updatePocketMutation.isPending || startDateLocked}
+              slotProps={{ inputLabel: { shrink: true } }}
+              error={startDateCleared}
+              helperText={
+                startDateLocked
+                  ? 'Datę startu można ustawić tylko w pustym portfelu'
+                  : startDateCleared
+                    ? 'Daty startu nie można usunąć'
+                    : 'Opcjonalna: operacje sprzed tej daty zastąpi saldo otwarcia'
+              }
+            />
           </Box>
         </DialogContent>
         <DialogActions>

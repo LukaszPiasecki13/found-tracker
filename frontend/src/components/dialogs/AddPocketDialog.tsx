@@ -20,6 +20,7 @@ interface AddPocketDialogProps {
 const AddPocketDialog: React.FC<AddPocketDialogProps> = ({ open, onClose }) => {
   const [name, setName] = useState('');
   const [baseCurrency, setBaseCurrency] = useState<number | ''>('');
+  const [startDate, setStartDate] = useState('');
   const { data: currencies, isLoading: currenciesLoading } = useCurrencies();
   const createPocketMutation = useCreatePocket();
 
@@ -34,6 +35,7 @@ const AddPocketDialog: React.FC<AddPocketDialogProps> = ({ open, onClose }) => {
       await createPocketMutation.mutateAsync({
         name,
         base_currency_id: baseCurrency as number,
+        ...(startDate ? { start_date: startDate } : {}),
       });
       handleClose();
     } catch {
@@ -44,6 +46,7 @@ const AddPocketDialog: React.FC<AddPocketDialogProps> = ({ open, onClose }) => {
   const handleClose = () => {
     setName('');
     setBaseCurrency('');
+    setStartDate('');
     onClose();
   };
 
@@ -85,6 +88,17 @@ const AddPocketDialog: React.FC<AddPocketDialogProps> = ({ open, onClose }) => {
                 ))
               )}
             </TextField>
+
+            <TextField
+              type="date"
+              label="Data startu"
+              value={startDate}
+              onChange={(e) => setStartDate(e.target.value)}
+              fullWidth
+              disabled={createPocketMutation.isPending}
+              slotProps={{ inputLabel: { shrink: true } }}
+              helperText="Opcjonalna: operacje sprzed tej daty zastąpi saldo otwarcia"
+            />
           </Box>
         </DialogContent>
         <DialogActions>

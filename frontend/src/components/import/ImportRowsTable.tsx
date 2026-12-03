@@ -12,6 +12,7 @@ import {
 } from '@mui/material';
 import dayjs from 'dayjs';
 import type { ImportRow, ImportRowStatus } from '../../types/api';
+import { isOpeningRow } from './importSummary';
 
 interface ImportRowsTableProps {
   rows: ImportRow[];
@@ -61,7 +62,7 @@ export const ImportRowsTable: React.FC<ImportRowsTableProps> = ({ rows }) => {
         <TableBody>
           {rows.map((row, idx) => (
             <TableRow key={idx} hover>
-              <TableCell>{row.row_number}</TableCell>
+              <TableCell>{isOpeningRow(row) ? 'Saldo otwarcia' : row.row_number}</TableCell>
               <TableCell>
                 <Chip
                   label={getRowStatusLabel(row.row_status)}

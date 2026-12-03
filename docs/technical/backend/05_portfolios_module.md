@@ -16,7 +16,7 @@ Serce aplikacji: portfele, pozycje, operacje (kupno, sprzedaż, wpłata, wypłat
 
 | Tabela | Encja | Kluczowe pola |
 |---|---|---|
-| `portfolios_portfolio` | `Portfolio` | `owner_id`, `name` (unikalna per właściciel), `base_currency_id`, `cash_balance` `(18,3)`, `total_deposited` `(18,3)`, `dirty_from?` (data, od której wiersze `portfolios_daily` są nieaktualne), `series_version` (`SmallInteger`, wersja zapisanych serii wykresów; 0 = do przeliczenia, [ADR-0025](../adr/0025-serie-wykresow-w-snapshotach-dziennych.md)), `is_active` |
+| `portfolios_portfolio` | `Portfolio` | `owner_id`, `name` (unikalna per właściciel), `base_currency_id`, `cash_balance` `(18,3)`, `total_deposited` `(18,3)`, `dirty_from?` (data, od której wiersze `portfolios_daily` są nieaktualne), `start_date?` (data; od niej Portfel śledzi historię, wcześniejsze zastępuje saldo otwarcia z importu, [ADR-0027](../adr/0027-saldo-otwarcia-i-data-startu-portfela.md)), `series_version` (`SmallInteger`, wersja zapisanych serii wykresów; 0 = do przeliczenia, [ADR-0025](../adr/0025-serie-wykresow-w-snapshotach-dziennych.md)), `is_active` |
 | `portfolios_daily` | `PortfolioDaily` | pochodna Operacji i cen ([ADR-0016](../adr/0016-snapshoty-dzienne-i-przebudowa.md)): PK `(portfolio_id, day)`, `value`, `cash`, `inflow`, `outflow` `(18,3)`, `r_day`, `twr_index` `(24,12)`; serie wykresów (nullable, `(24,12)`, w walucie Portfela, narastająco): `holdings_value` (wartość walorów bez gotówki), `net_deposits`, `transaction_cost`, `dividend_income` — [§6.1](#61-zwrot-portfela-twr-i-snapshoty-dzienne) |
 | `portfolios_market_cursor` | `MarketCursor` | jeden wiersz (`id = 1`): `last_change_id` — dokąd Portfele przeczytały dziennik korekt `assets_price_change` ([`04_assets_module.md`](./04_assets_module.md)) |
 | `portfolios_position` | `Position` | `portfolio_id`, `asset_id` (unikalna para), `quantity` `(18,9)`, `average_buy_price` `(18,9)` i `average_fx_rate` `(18,9)` (średnie ruchome, tylko informacyjnie), `cost_basis` i `cost_basis_in_portfolio` `(24,9)` (koszt pozostały w partiach: w walucie waloru i portfela; `NULL` w wierszu sprzed partii), `total_fees` `(18,2)`, `total_dividends` `(18,2)`, `opened_at` |
@@ -37,7 +37,7 @@ Wszystkie wymagają zalogowanego użytkownika (`get_current_user`) i działają 
 | `GET /portfolios/?name=` | `PortfolioSummaryResponse[]` — portfel z polami wyliczonymi (`positions_value`, `total_value`, `total_profit_loss`, `total_return_pct` (TWR), `return_method`, `total_fees`) |
 | `POST /portfolios/` | 201, `PortfolioResponse` (encja, bez pól wyliczonych) |
 | `GET /portfolios/{id}` | `PortfolioDetailResponse` — podsumowanie + `positions` (wycenione, z `portfolio_weight_pct`) + `updated_at` |
-| `PUT`/`PATCH /portfolios/{id}` | `PortfolioResponse`; jawny `null` = „bez zmian” |
+| `PUT`/`PATCH /portfolios/{id}` | `PortfolioResponse`; jawny `null` = „bez zmian”. `start_date` (też w `POST`) można ustawić lub zmienić tylko w pustym Portfelu (409 `PORTFOLIO_START_DATE_LOCKED`); operacja z chwilą przed północą `start_date` w Europe/Warsaw to 400 `OPERATION_BEFORE_START_DATE` ([ADR-0027](../adr/0027-saldo-otwarcia-i-data-startu-portfela.md)) |
 | `DELETE /portfolios/{id}` | 204; usuwa też pozycje i operacje |
 | `GET /portfolios/fx-rate?from_currency=&to_currency=` | `FxRateResponse` — kurs krzyżowy (`rate`, `via`: `identity/direct/inverse/cross`) składany z kursów `assets`; `CURRENCY_NOT_FOUND`, `RATE_MISSING` (oba 404); podpowiedź kursu w dialogach kupna/sprzedaży |
 | `GET /portfolios/positions?portfolio_name=` | `PositionResponse[]` — wycena po zapisanych cenach, bez efektów ubocznych |
@@ -75,9 +75,11 @@ Wszystkie reguły liczbowe są w `PortfolioLedger` (§4); router i schematy ich 
 | 404 | `PORTFOLIO_NOT_FOUND` | portfel nie istnieje lub nie należy do użytkownika (także `portfolio_id` w treści operacji i `portfolio_name` pozycji) |
 | 404 | `OPERATION_NOT_FOUND` | operacja nie istnieje lub nie należy do użytkownika |
 | 409 | `PORTFOLIO_ALREADY_EXISTS` | nazwa zajęta u tego właściciela (tworzenie i zmiana nazwy) |
+| 409 | `PORTFOLIO_START_DATE_LOCKED` | zmiana `start_date` w portfelu, który ma operacje |
 | 409 | `ASSET_ARCHIVED` | nowa operacja na zarchiwizowanym walorze (po `asset_id` albo `ticker`); odwołaj archiwizację w `assets`, by go użyć |
 | 409 | `CONCURRENT_CHANGE` | wyścig na unikalnym kluczu przy rejestracji operacji (ten sam nowy ticker/klasa/waluta jednocześnie); ponowienie żądania się powiedzie |
 | 400 | `CURRENCY_NOT_FOUND` | nieznana `base_currency_id` |
+| 400 | `OPERATION_BEFORE_START_DATE` | operacja (nowa lub nowa data) sprzed północy `start_date` w Europe/Warsaw; w imporcie wiersz kończy się `IMPORT_COMMIT_REJECTED` |
 | 400 | `ASSET_NOT_FOUND` | nieznany `asset_id`; nieznany `ticker` bez `asset_class` |
 | 400 | `INVALID_OPERATION` | znak/relacja pola (komunikat nazywa pole), nieznany typ w zapisanej historii |
 | 400 | `OPERATION_REQUIRES_ASSET` / `OPERATION_FORBIDS_ASSET` | kupno/sprzedaż/dywidenda bez waloru; wpłata/wypłata z walorem |
@@ -88,7 +90,7 @@ Wszystkie reguły liczbowe są w `PortfolioLedger` (§4); router i schematy ich 
 
 ## 4. Warstwa `domain/`
 
-Reguły z §3 i wycena to czysta arytmetyka na `Decimal` — `portfolios/domain/` według [ADR-0005](../adr/0005-warstwa-domeny.md): tylko biblioteka standardowa, bez zegara i I/O, wartości niemutowalne (`@dataclass(frozen=True, slots=True)`), bez zaokrągleń. Warstwy DOM-9:
+Reguły z §3 i wycena to czysta arytmetyka na `Decimal` — `portfolios/domain/` według [ADR-0005](../adr/0005-warstwa-domeny.md): tylko biblioteka standardowa, bez zegara i I/O, wartości niemutowalne (`@dataclass(frozen=True, slots=True)`), bez zaokrągleń (poza `opening.py`, który zaokrągla do skali kolumn, by podgląd równał się zapisowi). Warstwy DOM-9:
 
 | Poziom | Plik | Zawartość |
 |---|---|---|
@@ -96,6 +98,7 @@ Reguły z §3 i wycena to czysta arytmetyka na `Decimal` — `portfolios/domain/
 | 0 — słownik | `errors.py` | `PortfolioDomainError(ValueError)` z klasowym `code`; podklasy `InvalidOperationError` (z `field`), `AssetRequiredError`, `AssetNotAllowedError`, `InsufficientCashError`, `InsufficientQuantityError`, `PositionNotFoundError` |
 | 1 — granica ORM | `protocols.py` | `Protocol`y (DOM-8): `OperationLike`, `PositionLike`, `PortfolioBalanceLike`, `HoldingLike`, `QuotedAssetLike`, `ValuedPortfolioLike` — wiersze ORM spełniają je strukturalnie |
 | 2 — komponent | `ledger.py` | `PortfolioLedger`: `validate(op)`, `apply(state, op) -> LedgerState`, `rebuild(ops) -> LedgerState`; wartości `OperationInput`, `PositionState`, `LedgerState` (`LedgerState.of(portfolio, positions)`, `OperationInput.from_operation(row)`) |
+| 2 — komponent | `opening.py` | `start_boundary(start_date)` i `precedes_start(moment, start_date)` (granica daty startu: północ Europe/Warsaw w UTC); `opening_balance(state) -> OpeningBalance` (wpłata i zakup na otwartą partię FIFO) — [ADR-0027](../adr/0027-saldo-otwarcia-i-data-startu-portfela.md) |
 | 2 — komponent | `valuation.py` | `PortfolioValuator.value(portfolio, holdings, fx_rates: FxMap) -> PortfolioValuation` (z `PositionValuation` per pozycja) |
 
 Publiczne API wyłącznie przez `domain/__init__.py` (`__all__`, DOM-11). Komponenty buduje `wiring.py` (`build_portfolio_ledger`, `build_portfolio_valuator`) i wstrzykuje przez konstruktor (DOM-10). Serwis tłumaczy każdy `PortfolioDomainError` w jednym miejscu (`_ledger_errors_rejected` w `services/operations.py`) na `OperationRejectedError` (400) z `code` domeny. Czystość, warstwy i import tylko przez `__init__` sprawdza `tests/unit/test_domain_purity.py`.
@@ -150,7 +153,7 @@ Gdy zwrotu nie da się podać, pole jest `null` (UI: „—”), a nic się nie 
 |---|---|
 | `PortfolioService(portfolio_repo, currency_service, valuator, fx_map_builder, snapshot_service)` | `list_summaries(owner_id, name=None)`, `get_detail(portfolio_id, owner_id)`, `get_owned(portfolio_id, owner_id)`, `get_owned_by_name(owner_id, name)`, `create(data, owner_id)`, `update(portfolio_id, data, owner_id)`, `delete(portfolio_id, owner_id)` |
 | `PositionService(portfolio_service, position_repo, market_data, valuator, fx_map_builder)` | `list_valued(owner_id, portfolio_name)` |
-| `OperationService(portfolio_repo, position_repo, operation_repo, asset_service, ledger)` | `list_operations(owner_id, portfolio_name=None)`, `record(data, owner_id)`, `update(operation_id, data, owner_id)`, `delete(operation_id, owner_id)` — orkiestrator operacji wielomodułowej; dla importu rdzenie bez commitu `record_many_core`, `revert_import_batch_core` oraz `preview_state`, `existing_external_refs` |
+| `OperationService(portfolio_repo, position_repo, operation_repo, asset_service, ledger)` | `list_operations(owner_id, portfolio_name=None)`, `record(data, owner_id)`, `update(operation_id, data, owner_id)`, `delete(operation_id, owner_id)` — orkiestrator operacji wielomodułowej; dla importu rdzenie bez commitu `record_many_core`, `revert_import_batch_core` oraz `preview_state`, `replay_state`, `opening_operations`, `existing_external_refs` |
 | `ImportService(import_repo, operation_service, asset_service, portfolio_service, parsers)` | `list_batches`, `get_detail`, `upload`, `confirm`, `revert` — [`07_import.md`](./07_import.md) |
 | `MetricsService(operation_repo, market_data, prices, fx_rates, asset_service, portfolio_repo, reader)` | `portfolio_vectors(owner_id, query) -> VectorsOutcome` |
 | `AccountPositionService(portfolio_repo, lots, valuator, fx_map_builder, currencies)` | `account_positions(owner_id, base_currency_id) -> AccountPositionsResponse` — pozycje wszystkich portfeli właściciela scalone po walorze w walucie konta ([ADR-0026](../adr/0026-agregacja-pozycji-konta-i-waluta-konta.md)) |
@@ -168,8 +171,8 @@ Zależności zewnętrzne: `assets` (`CurrencyService`, `AssetService`, `MarketDa
 portfolios/
 ├─ api/{portfolios,positions,account_positions,operations,metrics,fx_rates}.py   # __init__.py: wspólny `router` dla main.py
 ├─ services/{portfolios,positions,account_positions,operations,metrics,account_metrics,account_parts,vectors,operation_flows,vector_requests,series,benchmarks,market_reads,fx,snapshots,daily_series,portfolio_history,market_changes,stored_vectors,stored_series,stored_rates}.py
-│          {imports,import_preparation,import_mapping,import_reconciliation}.py
-├─ domain/{enums,errors,protocols,ledger,valuation,snapshots,series}.py # + __init__.py z __all__
+│          {imports,import_preparation,import_mapping,import_opening,import_reconciliation}.py
+├─ domain/{enums,errors,protocols,ledger,opening,valuation,snapshots,series}.py # + __init__.py z __all__
 ├─ repositories/{portfolios,positions,operations,lots,daily,market_cursor}.py
 ├─ schemas/{portfolios,positions,account_positions,operations,metrics,fx_rates}.py
 ├─ models/{portfolio,position,operation,portfolio_daily,market_cursor}.py

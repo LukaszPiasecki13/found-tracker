@@ -88,9 +88,17 @@ export class Api {
     return found;
   }
 
-  async createPortfolio(name: string, currencyCode = 'PLN'): Promise<{ id: number; name: string }> {
+  async createPortfolio(
+    name: string,
+    currencyCode = 'PLN',
+    startDate?: string
+  ): Promise<{ id: number; name: string }> {
     const currency = await this.currency(currencyCode);
-    return this.post('/portfolios/', { name, base_currency_id: currency.id });
+    return this.post('/portfolios/', {
+      name,
+      base_currency_id: currency.id,
+      ...(startDate ? { start_date: startDate } : {}),
+    });
   }
 
   async operation(portfolioId: number, input: OperationInput): Promise<{ id: number }> {

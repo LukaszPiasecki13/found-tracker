@@ -25,12 +25,14 @@ from app.modules.portfolios.domain import (
     OperationType,
     PortfolioDomainError,
     PortfolioLedger,
+    precedes_start,
 )
 from app.modules.portfolios.exceptions import (
     AssetClassRequiredError,
     ConcurrentChangeError,
     ImportBatchHasEditsError,
     ImportCommitRejectedError,
+    OperationBeforeStartDateError,
     OperationRejectedError,
     UnknownAssetError,
 )
@@ -52,6 +54,9 @@ from app.modules.portfolios.schemas.operations import (
 from app.modules.portfolios.services.portfolio_history import operation_day
 
 logger = logging.getLogger(__name__)
+
+# The `external_ref` prefix of the operations that open a portfolio with a start date.
+OPENING_REF_PREFIX = "opening:"
 
 # `OperationUpdateRequest` fields that are NOT NULL columns: `null` = unchanged.
 _NULLABLE_UPDATE_FIELDS = frozenset({"notes"})
@@ -189,6 +194,40 @@ class OperationService:
                 break
         return refused
 
+    def opening_operations(self, portfolio_id: int, owner_id: int) -> list[Operation]:
+        """The opening-balance operations an import stored (`external_ref` starting
+        `opening:`). Raises PortfolioNotFoundError."""
+        self._portfolio_repo.get_owned(portfolio_id, owner_id)
+        return self._operation_repo.list_by_external_ref_prefix(
+            portfolio_id, OPENING_REF_PREFIX
+        )
+
+    def replay_state(self, drafts: Sequence[OperationDraft]) -> LedgerState:
+        """The state `drafts` alone leave, replayed in date order then as given,
+        from an empty portfolio. A dividend with no open position is booked as
+        income, like the importer does. Raises OperationRejectedError
+        (`row_number` names the draft refused)."""
+        ordered = sorted(
+            enumerate(drafts), key=lambda item: (item[1].operation_date, item[0])
+        )
+        state = LedgerState()
+        for _, draft in ordered:
+            operation = draft.to_input()
+            is_dividend = operation.operation_type == OperationType.DIVIDEND
+            if is_dividend and (
+                operation.asset_id is None or state.position(operation.asset_id) is None
+            ):
+                operation = OperationInput(
+                    OperationType.INTEREST, amount=operation.amount, fee=operation.fee
+                )
+            try:
+                with _ledger_errors_rejected():
+                    state = self._ledger.apply(state, operation)
+            except OperationRejectedError as err:
+                err.row_number = draft.row_number
+                raise
+        return state
+
     def _replay_entries(
         self, portfolio_id: int, owner_id: int, drafts: Sequence[OperationDraft]
     ) -> list[tuple[OperationInput, int | None]]:
@@ -229,6 +268,7 @@ class OperationService:
         with self._operation_repo.transaction():
             self._portfolio_repo.lock_owned(data.portfolio_id, owner_id)
             portfolio = self._portfolio_repo.get_owned(data.portfolio_id, owner_id)
+            self._require_from_start(portfolio, data.operation_date)
             asset_id = self._resolve_asset_id(data, portfolio)
             operation = self._operation_repo.create(
                 portfolio_id=portfolio.id,
@@ -261,6 +301,13 @@ class OperationService:
         self._portfolio_repo.lock_owned(portfolio_id, owner_id)
         if not drafts:
             return []
+        portfolio = self._portfolio_repo.get_owned(portfolio_id, owner_id)
+        for draft in drafts:
+            if self._before_start(portfolio, draft.operation_date):
+                refusal = OperationBeforeStartDateError()
+                raise ImportCommitRejectedError(
+                    draft.row_number, refusal.message, refusal.code or ""
+                )
         operations = [
             Operation(
                 portfolio_id=portfolio_id,
@@ -327,6 +374,12 @@ class OperationService:
         with self._operation_repo.transaction():
             operation = self._operation_repo.get_owned(operation_id, owner_id)
             self._portfolio_repo.lock_owned(operation.portfolio_id, owner_id)
+            new_date = values.get("operation_date")
+            if new_date is not None:
+                self._require_from_start(
+                    self._portfolio_repo.get_owned(operation.portfolio_id, owner_id),
+                    new_date,
+                )
             old_date = operation.operation_date
             if any(getattr(operation, f) != v for f, v in values.items()):
                 # A hand edit protects the operation from an import revert.
@@ -371,6 +424,18 @@ class OperationService:
         return rebuilt
 
     # --- Helpers ---
+
+    @staticmethod
+    def _before_start(portfolio: Portfolio, moment: datetime) -> bool:
+        return portfolio.start_date is not None and precedes_start(
+            moment, portfolio.start_date
+        )
+
+    def _require_from_start(self, portfolio: Portfolio, moment: datetime) -> None:
+        """Raises OperationBeforeStartDateError for a moment before the
+        portfolio's start date (a portfolio without one takes any date)."""
+        if self._before_start(portfolio, moment):
+            raise OperationBeforeStartDateError
 
     def _resolve_asset_id(
         self, data: OperationCreateRequest, portfolio: Portfolio

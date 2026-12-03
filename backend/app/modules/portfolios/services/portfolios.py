@@ -1,6 +1,7 @@
 """Portfolio management: CRUD scoped to the owner, and the valued read models
 (summary list, detail with positions)."""
 
+from datetime import date
 from decimal import Decimal
 from typing import Any
 
@@ -15,6 +16,7 @@ from app.modules.portfolios.domain import (
 from app.modules.portfolios.exceptions import (
     PortfolioAlreadyExistsError,
     PortfolioCurrencyLockedError,
+    PortfolioStartDateLockedError,
     UnknownCurrencyError,
 )
 from app.modules.portfolios.models import Portfolio
@@ -164,6 +166,7 @@ class PortfolioService:
                     owner_id=owner_id,
                     name=data.name,
                     base_currency_id=data.base_currency_id,
+                    start_date=data.start_date,
                 )
         except IntegrityError as err:
             self._raise_if_name_taken(owner_id, data.name, err)
@@ -174,10 +177,14 @@ class PortfolioService:
     ) -> Portfolio:
         """Set the given, non-null fields. Raises PortfolioNotFoundError,
         PortfolioAlreadyExistsError, UnknownCurrencyError,
-        PortfolioCurrencyLockedError."""
+        PortfolioCurrencyLockedError, PortfolioStartDateLockedError."""
         values = data.model_dump(exclude_unset=True, exclude_none=True)
         try:
             with self._repo.transaction():
+                if "start_date" in values:
+                    # Serialize with writers of operations: one recorded after
+                    # the check would slip in before the date moves.
+                    self._repo.lock_owned(portfolio_id, owner_id)
                 portfolio = self._repo.get_owned(portfolio_id, owner_id)
                 if "name" in values:
                     duplicate = self._repo.find_by_owner_and_name(
@@ -187,6 +194,8 @@ class PortfolioService:
                         raise PortfolioAlreadyExistsError
                 if "base_currency_id" in values:
                     self._change_base_currency(portfolio, values["base_currency_id"])
+                if "start_date" in values:
+                    self._change_start_date(portfolio, values["start_date"])
                 apply_changes(portfolio, values)
                 return self._repo.update(portfolio)
         except IntegrityError as err:
@@ -212,6 +221,14 @@ class PortfolioService:
             portfolio.id
         ):
             raise PortfolioCurrencyLockedError
+
+    def _change_start_date(self, portfolio: Portfolio, start_date: date) -> None:
+        """Operations already recorded were not checked against a new date, so it
+        may only change while the portfolio has none; the same date is no change."""
+        if start_date != portfolio.start_date and self._repo.has_operations(
+            portfolio.id
+        ):
+            raise PortfolioStartDateLockedError
 
     def _require_currency(self, currency_id: int) -> None:
         if self._currencies.find_by_id(currency_id) is None:
