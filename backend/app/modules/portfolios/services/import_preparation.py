@@ -3,13 +3,19 @@ every row - OK, duplicate, skipped, unrecognized - without storing anything.
 `ImportService` stores what this returns, or only shows it (preview)."""
 
 import hashlib
+import logging
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 from typing import Any
 
 from app.core.import_parser import ImportParser, ParsedRow, ParseResult
+from app.core.security_reference import (
+    SecurityReferenceProvider,
+    SecurityReferenceQuery,
+    SecurityReferenceUnavailableError,
+)
 from app.modules.assets.services.assets import AssetService
 from app.modules.portfolios.domain import (
     ASSET_OPERATIONS,
@@ -18,10 +24,12 @@ from app.modules.portfolios.domain import (
 )
 from app.modules.portfolios.exceptions import ImportParserUnknownError
 from app.modules.portfolios.models import ImportRow
+from app.modules.portfolios.services.bos_asset_resolution import resolve_bossa_listing
 from app.modules.portfolios.services.import_mapping import (
     app_ticker,
     dedup_key,
     derived_fx_rate,
+    order_rows_for_replay,
     preview_drafts,
     pseudo_asset_ids,
     row_payload,
@@ -30,6 +38,7 @@ from app.modules.portfolios.services.import_opening import apply_start_date
 from app.modules.portfolios.services.operations import OperationService
 
 _ZERO = Decimal("0")
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,10 +59,12 @@ class ImportPreparer:
         operation_service: OperationService,
         asset_service: AssetService,
         parsers: Sequence[ImportParser],
+        security_reference_provider: SecurityReferenceProvider | None = None,
     ) -> None:
         self._operations = operation_service
         self._assets = asset_service
         self._parsers = tuple(parsers)
+        self._security_reference_provider = security_reference_provider
 
     def prepare(
         self,
@@ -70,6 +81,8 @@ class ImportPreparer:
         rule)."""
         parser = self._parser_for(filename, content)
         result = parser.parse(content)
+        if parser.parser_id == "bos":
+            result = replace(result, rows=self._resolve_bos_rows(result.rows))
         file_rows, unreadable = self._build_rows(portfolio_id, result)
         opening = (
             []
@@ -81,13 +94,77 @@ class ImportPreparer:
         rows = sorted(
             [*file_rows, *opening, *unreadable], key=lambda row: row.row_number
         )
-        self._book_orphan_dividends_as_income(portfolio_id, owner_id, rows)
+        self._book_orphan_dividends_as_income(
+            portfolio_id, owner_id, parser.parser_id, rows
+        )
         return PreparedImport(
             parser_id=parser.parser_id,
             digest=hashlib.sha256(content).hexdigest(),
             rows=rows,
             payload=_expectations_payload(result),
         )
+
+    def _resolve_bos_rows(self, rows: list[ParsedRow]) -> list[ParsedRow]:
+        if self._security_reference_provider is None:
+            return rows
+        queries: list[SecurityReferenceQuery] = []
+        query_by_row: dict[int, SecurityReferenceQuery] = {}
+        resolved_rows: dict[int, ParsedRow] = {}
+        for row in rows:
+            if not row.isin or row.ticker or self._assets.find_by_isin(row.isin):
+                continue
+            if not row.price_currency:
+                resolved_rows[row.row_number] = replace(
+                    row,
+                    asset_resolution_message=(
+                        f"Price currency is missing for ISIN '{row.isin}'"
+                    ),
+                )
+                continue
+            query = SecurityReferenceQuery(row.isin, row.price_currency.upper())
+            query_by_row[row.row_number] = query
+            if query not in queries:
+                queries.append(query)
+        if not queries:
+            return [resolved_rows.get(row.row_number, row) for row in rows]
+
+        try:
+            matches = self._security_reference_provider.find_many(queries)
+        except SecurityReferenceUnavailableError:
+            logger.warning(
+                "OpenFIGI lookup failed during BOŚ import preparation",
+                extra={"query_count": len(queries)},
+                exc_info=True,
+            )
+            for row in rows:
+                if row.row_number in query_by_row:
+                    resolved_rows[row.row_number] = replace(
+                        row,
+                        asset_resolution_message=(
+                            "OpenFIGI lookup is unavailable; retry the preview"
+                        ),
+                    )
+        else:
+            for row in rows:
+                row_query = query_by_row.get(row.row_number)
+                if row_query is None:
+                    continue
+                resolution = resolve_bossa_listing(
+                    row_query, matches.get(row_query, ())
+                )
+                if resolution.reference is None:
+                    resolved_rows[row.row_number] = replace(
+                        row, asset_resolution_message=resolution.message
+                    )
+                    continue
+                resolved_rows[row.row_number] = replace(
+                    row,
+                    ticker=resolution.ticker,
+                    exchange_hint=resolution.exchange_hint,
+                    asset_class=_asset_class_name(resolution.reference.asset_type),
+                    security_reference=resolution.reference,
+                )
+        return [resolved_rows.get(row.row_number, row) for row in rows]
 
     def _parser_for(self, filename: str, content: bytes) -> ImportParser:
         for parser in self._parsers:
@@ -106,6 +183,7 @@ class ImportPreparer:
         # recorded (ADR-0018 §3.4), or the unique index on `external_ref` refuses
         # the whole commit.
         seen: set[str] = set()
+        ticker_isins: dict[str, str | None] = {}
         rows = []
         for parsed in result.rows:
             row = self._classified(parsed, existing)
@@ -115,6 +193,15 @@ class ImportPreparer:
                 row.asset_id = None
             if row.row_status == ImportRowStatus.OK:
                 seen.add(parsed.external_ref)
+                if row.asset_id is None and parsed.ticker:
+                    ticker = app_ticker(parsed.ticker, parsed.exchange_hint)
+                    if ticker in ticker_isins and ticker_isins[ticker] != parsed.isin:
+                        row.row_status = ImportRowStatus.UNRECOGNIZED.value
+                        row.message = (
+                            f"Ticker '{ticker}' maps to multiple ISINs in this file"
+                        )
+                    else:
+                        ticker_isins[ticker] = parsed.isin
             rows.append(row)
         unreadable = [
             ImportRow(
@@ -131,7 +218,11 @@ class ImportPreparer:
         )
 
     def _book_orphan_dividends_as_income(
-        self, portfolio_id: int, owner_id: int, rows: list[ImportRow]
+        self,
+        portfolio_id: int,
+        owner_id: int,
+        parser_id: str,
+        rows: list[ImportRow],
     ) -> None:
         """The ledger refuses a dividend without an open position (the payout
         came after the position was closed). Such a dividend is still cash the
@@ -140,7 +231,8 @@ class ImportPreparer:
         ok_rows = [r for r in rows if r.row_status == ImportRowStatus.OK]
         if not any(r.payload.get("operation_type") == "dividend" for r in ok_rows):
             return
-        drafts = preview_drafts(ok_rows, pseudo_asset_ids(ok_rows))
+        ordered_rows = order_rows_for_replay(ok_rows, parser_id)
+        drafts = preview_drafts(ordered_rows, pseudo_asset_ids(ordered_rows))
         refused = self._operations.dividends_without_position(
             portfolio_id, owner_id, drafts
         )
@@ -195,6 +287,46 @@ class ImportPreparer:
         if row.isin:
             asset = self._assets.find_by_isin(row.isin)
             if asset is None:
+                if row.asset_resolution_message:
+                    return (
+                        ImportRowStatus.UNRECOGNIZED,
+                        row.asset_resolution_message,
+                        None,
+                    )
+                if row.security_reference is not None and row.ticker:
+                    app_tick = app_ticker(row.ticker, row.exchange_hint)
+                    ticker_asset = self._assets.find_by_ticker(app_tick)
+                    if ticker_asset is not None:
+                        if ticker_asset.archived_at is not None:
+                            return (
+                                ImportRowStatus.UNRECOGNIZED,
+                                f"Asset '{app_tick}' is archived",
+                                None,
+                            )
+                        if ticker_asset.isin is None:
+                            message = (
+                                f"Existing asset '{app_tick}' will be linked "
+                                f"to ISIN '{row.isin}'"
+                            )
+                            return (
+                                ImportRowStatus.OK,
+                                _join(message, _row_note(row)),
+                                ticker_asset.id,
+                            )
+                        if ticker_asset.isin != row.isin:
+                            return (
+                                ImportRowStatus.UNRECOGNIZED,
+                                f"Ticker '{app_tick}' has ISIN "
+                                f"'{ticker_asset.isin}', not '{row.isin}'",
+                                None,
+                            )
+                        return (
+                            ImportRowStatus.OK,
+                            _row_note(row) or None,
+                            ticker_asset.id,
+                        )
+                    message = f"Asset '{app_tick}' resolved from ISIN will be created"
+                    return ImportRowStatus.OK, _join(message, _row_note(row)), None
                 message = f"Asset with ISIN '{row.isin}' is unknown"
                 return ImportRowStatus.UNRECOGNIZED, message, None
             if asset.archived_at is not None:
@@ -230,6 +362,10 @@ def _expectations_payload(result: ParseResult) -> dict[str, Any]:
             "closed_profit": _text(expectations.closed_profit),
         }
     }
+
+
+def _asset_class_name(asset_type: str) -> str:
+    return {"etf": "ETF", "bond": "Bond"}.get(asset_type, "Stock")
 
 
 def _text(value: Decimal | None) -> str | None:

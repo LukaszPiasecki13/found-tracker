@@ -94,6 +94,9 @@ def _opening_payload(
         "asset_class": None,
         "ratio": None,
         "isin": None,
+        "price_currency": None,
+        "security_reference": None,
+        "asset_resolution_message": None,
     }
     payload.update(fields)
     return payload
@@ -154,6 +157,8 @@ def build_opening_rows(
             exchange_hint=source.get("exchange_hint"),
             asset_class=source.get("asset_class"),
             isin=source.get("isin"),
+            price_currency=source.get("price_currency"),
+            security_reference=source.get("security_reference"),
             notes=f"Opening balance: lot {buy.lot_number}",
         )
         rows.append(

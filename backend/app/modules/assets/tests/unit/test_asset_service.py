@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 
 from app.core.market_data import MarketDataUnavailableError
+from app.core.security_reference import ResolvedSecurityReference
 from app.modules.assets.exceptions import (
     AssetAlreadyExistsError,
     AssetArchivedError,
@@ -388,6 +389,101 @@ def test_get_or_create_by_ticker_falls_back_when_the_provider_is_down(
         currency_id=3,
         asset_type="stock",
     )
+
+
+def test_get_or_create_from_reference_preserves_listing_metadata(
+    service: AssetService,
+    asset_repo: MagicMock,
+    asset_classes: MagicMock,
+    currencies: MagicMock,
+) -> None:
+    asset_repo.find_by_ticker.return_value = None
+    asset_repo.find_by_isin.return_value = None
+    asset_classes.get_or_create_by_name.return_value = SimpleNamespace(id=7)
+    currencies.get_or_create_by_code.return_value = SimpleNamespace(id=5)
+    created = SimpleNamespace(id=11)
+    asset_repo.create.return_value = created
+
+    result = service.get_or_create_from_reference(
+        "NVDA",
+        isin="US67066G1040",
+        asset_class_name="Stock",
+        reference=ResolvedSecurityReference(
+            name="NVIDIA Corporation",
+            currency="USD",
+            exchange="NASDAQ",
+            mic="XNAS",
+            country="US",
+            asset_type="stock",
+        ),
+    )
+
+    assert result is created
+    currencies.get_or_create_by_code.assert_called_once_with("USD")
+    asset_repo.create.assert_called_once_with(
+        ticker="NVDA",
+        name="NVIDIA Corporation",
+        asset_class_id=7,
+        currency_id=5,
+        exchange="NASDAQ",
+        isin="US67066G1040",
+        mic="XNAS",
+        country="US",
+        asset_type="stock",
+    )
+
+
+def test_get_or_create_from_reference_fills_missing_isin_on_existing_ticker(
+    service: AssetService,
+    asset_repo: MagicMock,
+) -> None:
+    existing = SimpleNamespace(id=11, ticker="NVDA", isin=None)
+    asset_repo.find_by_ticker.return_value = existing
+    asset_repo.find_by_isin.return_value = None
+    asset_repo.update.return_value = existing
+
+    result = service.get_or_create_from_reference(
+        "NVDA",
+        isin="US67066G1040",
+        asset_class_name="Stock",
+        reference=ResolvedSecurityReference(
+            name="NVIDIA Corporation",
+            currency="USD",
+            exchange="NASDAQ",
+            mic="XNAS",
+            country="US",
+            asset_type="stock",
+        ),
+    )
+
+    assert result is existing
+    assert existing.isin == "US67066G1040"
+    asset_repo.update.assert_called_once_with(existing)
+
+
+def test_get_or_create_from_reference_rejects_a_ticker_with_another_isin(
+    service: AssetService, asset_repo: MagicMock, currencies: MagicMock
+) -> None:
+    asset_repo.find_by_ticker.return_value = SimpleNamespace(isin="US0000000000")
+
+    with pytest.raises(AssetAlreadyExistsError) as exc_info:
+        service.get_or_create_from_reference(
+            "NVDA",
+            isin="US67066G1040",
+            asset_class_name="Stock",
+            reference=ResolvedSecurityReference(
+                name="NVIDIA Corporation",
+                currency="USD",
+                exchange="NASDAQ",
+                mic="XNAS",
+                country="US",
+                asset_type="stock",
+            ),
+        )
+
+    assert "US0000000000" in str(exc_info.value)
+    assert "US67066G1040" in str(exc_info.value)
+    currencies.get_or_create_by_code.assert_not_called()
 
 
 # --- create_from_provider ---

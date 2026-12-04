@@ -122,6 +122,27 @@ class TestWithdrawal:
 
 # AC-04: Currency exchange pairs are skipped
 class TestCurrencyExchanges:
+    def test_exchange_pair_becomes_one_operation_with_both_cash_legs(
+        self, parser: BosParser
+    ) -> None:
+        content = _bos_csv(
+            [
+                "10.10.2023;IKE 111111;PLN;Wymiana waluty PLN/EUR 4.5675;-100",
+                "10.10.2023;IKE 111111;EUR;Wymiana waluty PLN/EUR 4.5675;100",
+            ]
+        )
+
+        result = parser.parse(content)
+
+        assert result.issues == []
+        assert len(result.rows) == 1
+        row = result.rows[0]
+        assert row.operation_type == "currency_exchange"
+        assert row.amount == D("100")
+        assert row.cash_currency == "PLN"
+        assert row.counter_amount == D("100")
+        assert row.counter_currency == "EUR"
+
     def test_single_exchange_pair_is_skipped(self, parser: BosParser) -> None:
         content = _bos_csv(
             [
@@ -186,6 +207,7 @@ class TestBuy:
         assert row.operation_type == "buy"
         assert row.ticker == "SXR8.DE"
         assert row.exchange_hint == "DE"
+        assert row.price_currency == "EUR"
         assert row.quantity == D("5.000000")
         assert row.price == D("429.016000")
         assert row.external_ref == "bos:Z00117791368"
@@ -236,6 +258,7 @@ class TestBuy:
         assert row.isin == "PLPZU0000011"
         assert row.amount == D("4000.00")
         assert row.price == D("100.00")
+        assert row.price_currency == "USD"
 
     def test_history_foreign_currency_without_pln_rate_is_an_issue(
         self, parser: BosParser

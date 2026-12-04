@@ -361,6 +361,7 @@ export interface ImportPreview {
   filename: string;
   sha256: string;
   existing_batch_id: number | null;
+  existing_batch_portfolio_id: number | null;
   rows: ImportRow[];
   reconciliation: ReconciliationReport | null;
 }

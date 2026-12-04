@@ -4,6 +4,7 @@
 
 import hashlib
 from collections.abc import Iterable
+from dataclasses import asdict
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -14,7 +15,17 @@ from app.modules.portfolios.models import ImportRow
 from app.modules.portfolios.services.operations import OperationDraft
 
 # The source's exchange suffix -> the app's (Yahoo) ticker suffix.
-_EXCHANGE_SUFFIX = {"PL": ".WA", "US": "", "DE": ".DE"}
+_EXCHANGE_SUFFIX = {
+    "PL": ".WA",
+    "US": "",
+    "DE": ".DE",
+    "L": ".L",
+    "AS": ".AS",
+    "BR": ".BR",
+    "PA": ".PA",
+    "TO": ".TO",
+    "SW": ".SW",
+}
 # A trade's amount may differ from quantity x price by rounding only; more means
 # the amount is in another currency than the price.
 _AMOUNT_TOLERANCE = Decimal("0.01")
@@ -84,6 +95,11 @@ def row_payload(row: ParsedRow) -> dict[str, Any]:
         "asset_class": row.asset_class,
         "ratio": None if row.ratio is None else str(row.ratio),
         "isin": row.isin,
+        "price_currency": row.price_currency,
+        "security_reference": (
+            None if row.security_reference is None else asdict(row.security_reference)
+        ),
+        "asset_resolution_message": row.asset_resolution_message,
     }
 
 
@@ -143,3 +159,18 @@ def preview_drafts(
             asset_id = pseudo_ids[ticker]
         drafts.append(draft_from_payload(row.row_number, row.payload, asset_id))
     return drafts
+
+
+def order_rows_for_replay(rows: Iterable[ImportRow], parser_id: str) -> list[ImportRow]:
+    """Order rows as their source account history must be replayed."""
+    ordered = list(rows)
+    if parser_id != "bos":
+        return ordered
+
+    def key(row: ImportRow) -> tuple[datetime, int, int]:
+        operation_date = datetime.fromisoformat(row.payload["operation_date"])
+        if row.row_number < 0:
+            return operation_date, 0, row.row_number
+        return operation_date, 1, -row.row_number
+
+    return sorted(ordered, key=key)

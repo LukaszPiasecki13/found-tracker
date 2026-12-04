@@ -16,6 +16,10 @@ from collections.abc import Sequence
 from sqlalchemy.exc import IntegrityError
 
 from app.core.import_parser import ImportParser
+from app.core.security_reference import (
+    ResolvedSecurityReference,
+    SecurityReferenceProvider,
+)
 from app.modules.assets.services.assets import AssetService
 from app.modules.portfolios.domain import (
     ImportRowStatus,
@@ -40,6 +44,7 @@ from app.modules.portfolios.schemas.imports import (
 from app.modules.portfolios.services.import_mapping import (
     app_ticker,
     draft_from_payload,
+    order_rows_for_replay,
 )
 from app.modules.portfolios.services.import_preparation import (
     ImportPreparer,
@@ -64,12 +69,18 @@ class ImportService:
         asset_service: AssetService,
         portfolio_service: PortfolioService,
         parsers: Sequence[ImportParser],
+        security_reference_provider: SecurityReferenceProvider | None = None,
     ) -> None:
         self._imports = import_repo
         self._operations = operation_service
         self._assets = asset_service
         self._portfolios = portfolio_service
-        self._preparer = ImportPreparer(operation_service, asset_service, parsers)
+        self._preparer = ImportPreparer(
+            operation_service,
+            asset_service,
+            parsers,
+            security_reference_provider,
+        )
         self._reconciler = ImportReconciler(operation_service, asset_service)
 
     # --- Reads ---
@@ -98,6 +109,11 @@ class ImportService:
         ImportParserUnknownError, ImportParseError."""
         prepared = self._prepare(portfolio_id, owner_id, filename, content)
         existing = self._imports.find_by_sha256(owner_id, prepared.digest)
+        existing_batch_id = None
+        existing_batch_portfolio_id = None
+        if existing is not None and existing.status == ImportStatus.COMMITTED:
+            existing_batch_id = existing.id
+            existing_batch_portfolio_id = existing.portfolio_id
         # A transient batch (never added to a session) in the `draft` state: the
         # reconciler previews a draft as it would be once recorded.
         batch = ImportBatch(
@@ -114,11 +130,8 @@ class ImportService:
             parser_id=prepared.parser_id,
             filename=batch.filename,
             sha256=prepared.digest,
-            existing_batch_id=(
-                existing.id
-                if existing is not None and existing.status == ImportStatus.COMMITTED
-                else None
-            ),
+            existing_batch_id=existing_batch_id,
+            existing_batch_portfolio_id=existing_batch_portfolio_id,
             rows=[ImportRowResponse.model_validate(row) for row in prepared.rows],
             reconciliation=self._reconciler.report(batch),
         )
@@ -159,7 +172,10 @@ class ImportService:
                 )
                 portfolio = self._portfolios.get_owned(portfolio_id, owner_id)
                 self._resolve_missing_assets(batch.rows, portfolio)
-                ok_rows = [r for r in batch.rows if r.row_status == ImportRowStatus.OK]
+                ok_rows = order_rows_for_replay(
+                    (r for r in batch.rows if r.row_status == ImportRowStatus.OK),
+                    batch.parser_id,
+                )
                 created = self._operations.record_many_core(
                     [_draft(row) for row in ok_rows], portfolio_id, owner_id, batch.id
                 )
@@ -219,28 +235,56 @@ class ImportService:
         or defaulting to "Stock". Raises ImportUnresolvedRowsError if a required
         asset is already archived."""
         ok_rows = [r for r in rows if r.row_status == ImportRowStatus.OK]
-        ticker_cache: dict[str, int] = {}
+        ticker_cache: dict[str, tuple[int, str | None]] = {}
         failed_rows: list[int] = []
         for row in ok_rows:
-            if row.asset_id is not None:
+            reference_data = row.payload.get("security_reference")
+            if row.asset_id is not None and reference_data is None:
                 continue
             ticker_str = row.payload.get("ticker")
             if not ticker_str:
                 continue
             app_tick = app_ticker(ticker_str, row.payload.get("exchange_hint"))
+            isin = row.payload.get("isin")
+            if isin is not None and not isinstance(isin, str):
+                failed_rows.append(row.row_number)
+                continue
             if app_tick not in ticker_cache:
                 asset_class_name = row.payload.get("asset_class") or "Stock"
-                asset = self._assets.get_or_create_by_ticker(
-                    app_tick,
-                    asset_class_name=asset_class_name,
-                    fallback_currency_id=portfolio.base_currency_id,
-                )
+                if reference_data is None:
+                    asset = self._assets.get_or_create_by_ticker(
+                        app_tick,
+                        asset_class_name=asset_class_name,
+                        fallback_currency_id=portfolio.base_currency_id,
+                    )
+                elif isinstance(reference_data, dict) and isinstance(isin, str):
+                    reference = ResolvedSecurityReference(
+                        name=reference_data.get("name", ticker_str),
+                        currency=reference_data.get("currency", ""),
+                        exchange=reference_data.get("exchange"),
+                        mic=reference_data.get("mic"),
+                        country=reference_data.get("country"),
+                        asset_type=reference_data.get("asset_type", "stock"),
+                    )
+                    asset = self._assets.get_or_create_from_reference(
+                        app_tick,
+                        isin=isin,
+                        asset_class_name=asset_class_name,
+                        reference=reference,
+                    )
+                else:
+                    failed_rows.append(row.row_number)
+                    continue
                 if asset.archived_at is not None:
                     failed_rows.append(row.row_number)
                 else:
-                    ticker_cache[app_tick] = asset.id
+                    ticker_cache[app_tick] = (asset.id, isin)
             if app_tick in ticker_cache:
-                row.asset_id = ticker_cache[app_tick]
+                asset_id, cached_isin = ticker_cache[app_tick]
+                if cached_isin != isin:
+                    failed_rows.append(row.row_number)
+                else:
+                    row.asset_id = asset_id
         if failed_rows:
             raise ImportUnresolvedRowsError(failed_rows)
 

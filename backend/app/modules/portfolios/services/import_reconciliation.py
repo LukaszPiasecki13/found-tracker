@@ -21,6 +21,7 @@ from app.modules.portfolios.schemas.imports import (
 from app.modules.portfolios.services.import_mapping import (
     app_ticker,
     exchange_hint,
+    order_rows_for_replay,
     preview_drafts,
     pseudo_asset_ids,
 )
@@ -52,7 +53,12 @@ class ImportReconciler:
         pseudo_ids = pseudo_asset_ids(batch.rows)
         drafts: list[OperationDraft] = []
         if batch.status == ImportStatus.DRAFT:
-            drafts = preview_drafts(batch.rows, pseudo_ids)
+            ok_rows = [
+                row for row in batch.rows if row.row_status == ImportRowStatus.OK
+            ]
+            drafts = preview_drafts(
+                order_rows_for_replay(ok_rows, batch.parser_id), pseudo_ids
+            )
         try:
             state = self._operations.preview_state(
                 batch.portfolio_id, batch.owner_id, drafts

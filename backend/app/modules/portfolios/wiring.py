@@ -10,7 +10,10 @@ harmless.
 from sqlalchemy.orm import Session
 
 from app.core.import_parser import ImportParser
+from app.core.security_reference import SecurityReferenceProvider
 from app.infrastructure.import_parsers import BosParser, XtbParser
+from app.infrastructure.market_data.cache import TtlCache
+from app.infrastructure.security_reference import OpenFigiProvider
 from app.modules.assets import wiring as assets_wiring
 from app.modules.portfolios.domain import (
     DailySeriesBuilder,
@@ -41,6 +44,8 @@ from app.modules.portfolios.services.portfolios import PortfolioService
 from app.modules.portfolios.services.positions import PositionService
 from app.modules.portfolios.services.snapshots import SnapshotService
 from app.modules.portfolios.services.stored_series import StoredSeriesReader
+
+_SECURITY_REFERENCE_CACHE = TtlCache()
 
 
 def build_portfolio_valuator() -> PortfolioValuator:
@@ -149,6 +154,10 @@ def build_import_parsers() -> tuple[ImportParser, ...]:
     return (XtbParser(), BosParser())
 
 
+def build_security_reference_provider() -> SecurityReferenceProvider:
+    return OpenFigiProvider(_SECURITY_REFERENCE_CACHE)
+
+
 def build_import_service(session: Session) -> ImportService:
     return ImportService(
         ImportRepository(session),
@@ -156,6 +165,7 @@ def build_import_service(session: Session) -> ImportService:
         assets_wiring.build_asset_service(session),
         build_portfolio_service(session),
         build_import_parsers(),
+        build_security_reference_provider(),
     )
 
 

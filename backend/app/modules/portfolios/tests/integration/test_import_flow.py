@@ -137,6 +137,7 @@ def test_preview_stores_nothing_import_does_and_revert_undoes_it(
     preview = previewed.json()
     assert _statuses(preview) == COMPLETE_STATUSES
     assert preview["existing_batch_id"] is None
+    assert preview["existing_batch_portfolio_id"] is None
     assert all(row["id"] is None for row in preview["rows"])
     # Previewed against the file's own totals.
     assert preview["reconciliation"]["matched"] is True, preview["reconciliation"]
@@ -165,7 +166,9 @@ def test_preview_stores_nothing_import_does_and_revert_undoes_it(
     assert body["reconciliation"]["matched"] is True
     again = api.import_file(portfolio_id, report)
     assert again.json()["id"] == body["id"]
-    assert api.preview(portfolio_id, report).json()["existing_batch_id"] == (body["id"])
+    existing_preview = api.preview(portfolio_id, report).json()
+    assert existing_preview["existing_batch_id"] == body["id"]
+    assert existing_preview["existing_batch_portfolio_id"] == portfolio_id
 
     detail = api.detail(portfolio_id)
     assert D(str(detail["cash_balance"])) == COMPLETE_CASH_TOTAL

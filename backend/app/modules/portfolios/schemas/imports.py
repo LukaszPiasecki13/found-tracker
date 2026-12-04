@@ -60,11 +60,13 @@ class ImportBatchResponse(ImportBatchSummaryResponse):
 
 class ImportPreviewResponse(BaseModel):
     """What an import would do; nothing of it is stored. `existing_batch_id` is
-    the batch of this very file when it was already imported."""
+    the batch of this very file when it was already imported;
+    `existing_batch_portfolio_id` identifies the portfolio that owns it."""
 
     parser_id: str
     filename: str
     sha256: str
     existing_batch_id: int | None = None
+    existing_batch_portfolio_id: int | None = None
     rows: list[ImportRowResponse]
     reconciliation: ReconciliationReport | None = None

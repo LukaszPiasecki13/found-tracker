@@ -203,8 +203,9 @@ const ImportDialog: React.FC<ImportDialogProps> = ({ open, onClose, pocketId }) 
 
               {alreadyImported && (
                 <Alert severity="warning" sx={{ mb: 2 }}>
-                  Ten plik został już zatwierdzony. Cofnij ten import na liście poniżej, aby wczytać
-                  go ponownie.
+                  {preview.existing_batch_portfolio_id === pocketId
+                    ? 'Ten plik został już zatwierdzony w tym portfelu. Cofnij import na liście poniżej, aby wczytać go ponownie.'
+                    : 'Plik został już zatwierdzony w innym portfelu. Aby użyć go tutaj, cofnij tamten import w portfelu, w którym go wykonano.'}
                 </Alert>
               )}
 

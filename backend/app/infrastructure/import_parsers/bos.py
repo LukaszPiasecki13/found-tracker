@@ -529,6 +529,7 @@ class BosParser(ImportParser):
                     row_number,
                     title,
                     isin=match.group(2),
+                    price_currency=match.group(5),
                 )
             return None
 
@@ -553,6 +554,7 @@ class BosParser(ImportParser):
                 operation_date,
                 row_number,
                 title,
+                price_currency=match.group(6),
             )
 
         # Try short format: NAME (ISIN) QTY x PRICE (ticker = name)
@@ -576,6 +578,7 @@ class BosParser(ImportParser):
                 operation_date,
                 row_number,
                 title,
+                price_currency=match.group(5),
             )
 
         return None
@@ -609,6 +612,7 @@ class BosParser(ImportParser):
                     row_number,
                     title,
                     isin=match.group(2),
+                    price_currency=match.group(5),
                 )
             return None
 
@@ -633,6 +637,7 @@ class BosParser(ImportParser):
                 operation_date,
                 row_number,
                 title,
+                price_currency=match.group(6),
             )
 
         # Try short format: NAME (ISIN) QTY x PRICE (ticker = name)
@@ -656,6 +661,7 @@ class BosParser(ImportParser):
                 operation_date,
                 row_number,
                 title,
+                price_currency=match.group(5),
             )
 
         return None
@@ -673,6 +679,7 @@ class BosParser(ImportParser):
         title: str,
         *,
         isin: str | None = None,
+        price_currency: str | None = None,
     ) -> ParsedRow | ParseIssue:
         """Build a trade (buy/sell) row after successful regex match."""
         try:
@@ -696,6 +703,7 @@ class BosParser(ImportParser):
             ticker=symbol,
             exchange_hint=exchange,
             isin=isin,
+            price_currency=price_currency,
             quantity=qty,
             price=price,
             notes="",

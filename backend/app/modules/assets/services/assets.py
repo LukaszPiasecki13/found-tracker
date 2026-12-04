@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.entities import apply_changes
 from app.core.market_data import MarketDataUnavailableError, Quote
+from app.core.security_reference import ResolvedSecurityReference
 from app.core.utils import utc_today
 from app.modules.assets.constants import (
     BENCHMARK_ASSET_CLASS,
@@ -394,6 +395,48 @@ class AssetService:
             asset_class_id=asset_class.id,
             currency_id=currency_id,
             asset_type=asset_type,
+        )
+
+    def get_or_create_from_reference(
+        self,
+        ticker: str,
+        *,
+        isin: str,
+        asset_class_name: str,
+        reference: ResolvedSecurityReference,
+    ) -> Asset:
+        """Create an imported asset or link a missing ISIN to its existing ticker.
+
+        No-commit core — the caller owns the transaction.
+        """
+        ticker = self._normalize_ticker(ticker)
+        asset = self._repo.find_by_ticker(ticker)
+        if asset is not None:
+            if asset.isin is None:
+                self._require_free_isin(isin, other_than=asset.id)
+                asset.isin = isin
+                return self._repo.update(asset)
+            if asset.isin != isin:
+                raise AssetAlreadyExistsError(
+                    f"Ticker '{ticker}' already belongs to ISIN "
+                    f"'{asset.isin}', not '{isin}'"
+                )
+            return asset
+        asset = self.find_by_isin(isin)
+        if asset is not None:
+            return asset
+        asset_class = self._asset_classes.get_or_create_by_name(asset_class_name)
+        currency = self._currencies.get_or_create_by_code(reference.currency)
+        return self._repo.create(
+            ticker=ticker,
+            name=(reference.name or ticker)[:_MAX_NAME],
+            asset_class_id=asset_class.id,
+            currency_id=currency.id,
+            exchange=(reference.exchange or "")[:_MAX_EXCHANGE],
+            isin=isin,
+            mic=reference.mic,
+            country=reference.country,
+            asset_type=reference.asset_type,
         )
 
     # --- Helpers ---

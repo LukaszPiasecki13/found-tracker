@@ -2,6 +2,7 @@
 upload -> review -> confirm -> revert pipeline, without a file format or a
 database. The service must work for any `ImportParser` (AC-15)."""
 
+from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
@@ -17,6 +18,12 @@ from app.core.import_parser import (
     ParsedRow,
     ParseIssue,
     ParseResult,
+)
+from app.core.security_reference import (
+    ResolvedSecurityReference,
+    SecurityListing,
+    SecurityReferenceQuery,
+    SecurityReferenceUnavailableError,
 )
 from app.modules.portfolios.domain import LedgerState, PortfolioLedger, PositionState
 from app.modules.portfolios.exceptions import (
@@ -95,6 +102,24 @@ class FakeParser:
     def parse(self, content: bytes) -> ParseResult:
         self.parsed.append(content)
         return self.result
+
+
+class FakeSecurityReferenceProvider:
+    def __init__(
+        self,
+        references: dict[SecurityReferenceQuery, tuple[SecurityListing, ...]],
+    ) -> None:
+        self.references = references
+        self.queries: list[SecurityReferenceQuery] = []
+        self.failure: SecurityReferenceUnavailableError | None = None
+
+    def find_many(
+        self, queries: Sequence[SecurityReferenceQuery]
+    ) -> dict[SecurityReferenceQuery, tuple[SecurityListing, ...]]:
+        self.queries.extend(queries)
+        if self.failure is not None:
+            raise self.failure
+        return {query: self.references.get(query, ()) for query in queries}
 
 
 @pytest.fixture
@@ -528,9 +553,26 @@ def test_preview_says_when_the_file_was_imported_before(
     import_repo.find_by_sha256.return_value = _batch(id=5, status="committed")
 
     assert _preview(service).existing_batch_id == 5
+    assert _preview(service).existing_batch_portfolio_id == PORTFOLIO_ID
 
     import_repo.find_by_sha256.return_value = _batch(id=6, status="reverted")
-    assert _preview(service).existing_batch_id is None
+    preview = _preview(service)
+    assert preview.existing_batch_id is None
+    assert preview.existing_batch_portfolio_id is None
+
+
+def test_preview_identifies_when_the_file_was_imported_in_another_portfolio(
+    service: ImportService, parser: FakeParser, import_repo: MagicMock
+) -> None:
+    parser.result = ParseResult(rows=[_row(1)])
+    import_repo.find_by_sha256.return_value = _batch(
+        id=5, portfolio_id=2, status="committed"
+    )
+
+    preview = _preview(service)
+
+    assert preview.existing_batch_id == 5
+    assert preview.existing_batch_portfolio_id == 2
 
 
 def test_a_dividend_without_an_open_position_is_booked_as_income(
@@ -657,6 +699,455 @@ def test_a_buy_with_an_unknown_isin_is_unresolved(
     with pytest.raises(ImportUnresolvedRowsError) as exc_info:
         _upload(service)
     assert exc_info.value.row_numbers == [1]
+
+
+def test_a_bos_unknown_isin_resolves_to_its_unique_supported_listing(
+    import_repo: MagicMock,
+    operations: MagicMock,
+    assets: MagicMock,
+    portfolios: MagicMock,
+    parser: FakeParser,
+) -> None:
+    parser.parser_id = "bos"
+    query = SecurityReferenceQuery("US67066G1040", "USD")
+    provider = FakeSecurityReferenceProvider(
+        {
+            query: (
+                SecurityListing(
+                    ticker="NVDA",
+                    name="NVIDIA Corporation",
+                    exchange_code="UW",
+                    security_type="Common Stock",
+                ),
+                SecurityListing(
+                    ticker="NVDA",
+                    name="NVIDIA Corporation",
+                    exchange_code="LN",
+                    security_type="Common Stock",
+                ),
+            )
+        }
+    )
+    parser.result = ParseResult(
+        rows=[
+            _buy(
+                1,
+                ticker=None,
+                exchange_hint=None,
+                isin=query.isin,
+                price_currency=query.currency,
+            )
+        ]
+    )
+    service = ImportService(
+        import_repo, operations, assets, portfolios, [parser], provider
+    )
+
+    row = _preview(service).rows[0]
+
+    assert row.row_status == "ok"
+    assert "will be created" in row.message
+    assert (row.payload["ticker"], row.payload["exchange_hint"]) == ("NVDA", "US")
+    assert row.payload["security_reference"] == {
+        "name": "NVIDIA Corporation",
+        "currency": "USD",
+        "exchange": "NASDAQ",
+        "mic": "XNAS",
+        "country": "US",
+        "asset_type": "stock",
+    }
+    assert provider.queries == [query]
+    assets.find_by_ticker.assert_any_call("NVDA")
+
+
+def test_a_bos_unknown_isin_reuses_existing_ticker_without_isin(
+    import_repo: MagicMock,
+    operations: MagicMock,
+    assets: MagicMock,
+    portfolios: MagicMock,
+    parser: FakeParser,
+) -> None:
+    parser.parser_id = "bos"
+    query = SecurityReferenceQuery("US02079K3059", "USD")
+    existing_asset = SimpleNamespace(
+        id=82,
+        ticker="GOOGL",
+        isin=None,
+        archived_at=None,
+    )
+    assets.find_by_ticker.side_effect = lambda ticker: (
+        existing_asset if ticker == "GOOGL" else None
+    )
+    provider = FakeSecurityReferenceProvider(
+        {
+            query: (
+                SecurityListing("GOOGL", "Alphabet Inc. Class A", "UW", "Common Stock"),
+            )
+        }
+    )
+    parser.result = ParseResult(
+        rows=[
+            _buy(
+                1,
+                ticker=None,
+                exchange_hint=None,
+                isin=query.isin,
+                price_currency=query.currency,
+            )
+        ]
+    )
+    service = ImportService(
+        import_repo, operations, assets, portfolios, [parser], provider
+    )
+
+    row = _preview(service).rows[0]
+
+    assert row.row_status == "ok"
+    assert row.asset_id == existing_asset.id
+
+
+def test_a_bos_unknown_isin_rejects_existing_ticker_with_another_isin(
+    import_repo: MagicMock,
+    operations: MagicMock,
+    assets: MagicMock,
+    portfolios: MagicMock,
+    parser: FakeParser,
+) -> None:
+    parser.parser_id = "bos"
+    query = SecurityReferenceQuery("US02079K3059", "USD")
+    existing_asset = SimpleNamespace(
+        id=83,
+        ticker="GOOGL",
+        isin="US0000000000",
+        archived_at=None,
+    )
+    assets.find_by_ticker.side_effect = lambda ticker: (
+        existing_asset if ticker == "GOOGL" else None
+    )
+    provider = FakeSecurityReferenceProvider(
+        {
+            query: (
+                SecurityListing("GOOGL", "Alphabet Inc. Class A", "UW", "Common Stock"),
+            )
+        }
+    )
+    parser.result = ParseResult(
+        rows=[
+            _buy(
+                1,
+                ticker=None,
+                exchange_hint=None,
+                isin=query.isin,
+                price_currency=query.currency,
+            )
+        ]
+    )
+    service = ImportService(
+        import_repo, operations, assets, portfolios, [parser], provider
+    )
+
+    row = _preview(service).rows[0]
+
+    assert row.row_status == "unrecognized"
+    assert "US0000000000" in row.message
+    assert query.isin in row.message
+
+
+def test_bos_uses_the_known_london_listing_for_a_multi_exchange_isin(
+    import_repo: MagicMock,
+    operations: MagicMock,
+    assets: MagicMock,
+    portfolios: MagicMock,
+    parser: FakeParser,
+) -> None:
+    parser.parser_id = "bos"
+    query = SecurityReferenceQuery("LU1135865084", "USD")
+    provider = FakeSecurityReferenceProvider(
+        {
+            query: (
+                SecurityListing("SP5C", "Amundi Core S&P 500", "LN", "ETP"),
+                SecurityListing("SP5C", "Amundi Core S&P 500", "SE", "ETP"),
+            )
+        }
+    )
+    parser.result = ParseResult(
+        rows=[
+            _buy(
+                1,
+                ticker=None,
+                exchange_hint=None,
+                isin=query.isin,
+                price_currency=query.currency,
+            )
+        ]
+    )
+    service = ImportService(
+        import_repo, operations, assets, portfolios, [parser], provider
+    )
+
+    row = _preview(service).rows[0]
+
+    assert row.row_status == "ok"
+    assert (row.payload["ticker"], row.payload["exchange_hint"]) == ("SP5C.L", "L")
+    assert row.payload["security_reference"]["exchange"] == "London Stock Exchange"
+    assert row.payload["security_reference"]["asset_type"] == "etf"
+
+
+def test_bos_does_not_preview_two_isins_as_one_new_ticker(
+    import_repo: MagicMock,
+    operations: MagicMock,
+    assets: MagicMock,
+    portfolios: MagicMock,
+    parser: FakeParser,
+) -> None:
+    parser.parser_id = "bos"
+    first = SecurityReferenceQuery("US67066G1040", "USD")
+    second = SecurityReferenceQuery("US02079K3059", "USD")
+    listing = SecurityListing("NVDA", "NVIDIA Corporation", "UW", "Common Stock")
+    provider = FakeSecurityReferenceProvider({first: (listing,), second: (listing,)})
+    parser.result = ParseResult(
+        rows=[
+            _buy(
+                1,
+                ticker=None,
+                exchange_hint=None,
+                isin=first.isin,
+                price_currency="USD",
+            ),
+            _buy(
+                2,
+                ticker=None,
+                exchange_hint=None,
+                isin=second.isin,
+                price_currency="USD",
+            ),
+        ]
+    )
+    service = ImportService(
+        import_repo, operations, assets, portfolios, [parser], provider
+    )
+
+    rows = _preview(service).rows
+
+    assert [row.row_status for row in rows] == ["ok", "unrecognized"]
+    assert "maps to multiple ISINs" in rows[1].message
+
+
+def test_confirm_creates_the_resolved_asset_with_broker_currency_and_isin(
+    import_repo: MagicMock,
+    operations: MagicMock,
+    assets: MagicMock,
+    portfolios: MagicMock,
+    parser: FakeParser,
+) -> None:
+    import_repo.find_by_sha256.return_value = None
+
+    def create(**values: Any) -> SimpleNamespace:
+        batch = _create_batch(**values)
+        import_repo.get_owned.return_value = batch
+        return batch
+
+    import_repo.create.side_effect = create
+    import_repo.update.side_effect = lambda entity: entity
+    parser.parser_id = "bos"
+    query = SecurityReferenceQuery("US67066G1040", "USD")
+    provider = FakeSecurityReferenceProvider(
+        {
+            query: (
+                SecurityListing(
+                    ticker="NVDA",
+                    name="NVIDIA Corporation",
+                    exchange_code="UW",
+                    security_type="Common Stock",
+                ),
+            )
+        }
+    )
+    portfolios.get_owned.return_value = SimpleNamespace(
+        id=1, base_currency_id=3, start_date=None
+    )
+    assets.get_or_create_from_reference.return_value = SimpleNamespace(
+        id=88, archived_at=None
+    )
+    parser.result = ParseResult(
+        rows=[
+            _buy(
+                1,
+                ticker=None,
+                exchange_hint=None,
+                isin=query.isin,
+                price_currency=query.currency,
+            )
+        ]
+    )
+    operations.record_many_core.return_value = [SimpleNamespace(id=101)]
+    service = ImportService(
+        import_repo, operations, assets, portfolios, [parser], provider
+    )
+
+    _upload(service)
+
+    assets.get_or_create_from_reference.assert_called_once_with(
+        "NVDA",
+        isin="US67066G1040",
+        asset_class_name="Stock",
+        reference=ResolvedSecurityReference(
+            name="NVIDIA Corporation",
+            currency="USD",
+            exchange="NASDAQ",
+            mic="XNAS",
+            country="US",
+            asset_type="stock",
+        ),
+    )
+    assert operations.record_many_core.call_args.args[0][0].asset_id == 88
+
+
+def test_confirm_links_resolved_isin_to_existing_ticker_asset_without_isin(
+    import_repo: MagicMock,
+    operations: MagicMock,
+    assets: MagicMock,
+    portfolios: MagicMock,
+    parser: FakeParser,
+) -> None:
+    import_repo.find_by_sha256.return_value = None
+
+    def create(**values: Any) -> SimpleNamespace:
+        batch = _create_batch(**values)
+        import_repo.get_owned.return_value = batch
+        return batch
+
+    import_repo.create.side_effect = create
+    import_repo.update.side_effect = lambda entity: entity
+    parser.parser_id = "bos"
+    query = SecurityReferenceQuery("US02079K3059", "USD")
+    existing_asset = SimpleNamespace(
+        id=82,
+        ticker="GOOGL",
+        isin=None,
+        archived_at=None,
+    )
+    assets.find_by_ticker.side_effect = lambda ticker: (
+        existing_asset if ticker == "GOOGL" else None
+    )
+    assets.get_or_create_from_reference.return_value = existing_asset
+    provider = FakeSecurityReferenceProvider(
+        {
+            query: (
+                SecurityListing("GOOGL", "Alphabet Inc. Class A", "UW", "Common Stock"),
+            )
+        }
+    )
+    portfolios.get_owned.return_value = SimpleNamespace(
+        id=1, base_currency_id=3, start_date=None
+    )
+    parser.result = ParseResult(
+        rows=[
+            _buy(
+                1,
+                ticker=None,
+                exchange_hint=None,
+                isin=query.isin,
+                price_currency=query.currency,
+            )
+        ]
+    )
+    operations.record_many_core.return_value = [SimpleNamespace(id=101)]
+    service = ImportService(
+        import_repo, operations, assets, portfolios, [parser], provider
+    )
+
+    _upload(service)
+
+    assets.get_or_create_from_reference.assert_called_once_with(
+        "GOOGL",
+        isin=query.isin,
+        asset_class_name="Stock",
+        reference=ResolvedSecurityReference(
+            name="Alphabet Inc. Class A",
+            currency="USD",
+            exchange="NASDAQ",
+            mic="XNAS",
+            country="US",
+            asset_type="stock",
+        ),
+    )
+    assert (
+        operations.record_many_core.call_args.args[0][0].asset_id == existing_asset.id
+    )
+
+
+def test_a_bos_ambiguous_isin_does_not_guess_a_listing(
+    import_repo: MagicMock,
+    operations: MagicMock,
+    assets: MagicMock,
+    portfolios: MagicMock,
+    parser: FakeParser,
+) -> None:
+    parser.parser_id = "bos"
+    query = SecurityReferenceQuery("LU0000000000", "USD")
+    provider = FakeSecurityReferenceProvider(
+        {
+            query: (
+                SecurityListing("FUND", "Example Fund", "LN", "ETP"),
+                SecurityListing("FUND", "Example Fund", "SE", "ETP"),
+            )
+        }
+    )
+    parser.result = ParseResult(
+        rows=[
+            _buy(
+                1,
+                ticker=None,
+                exchange_hint=None,
+                isin=query.isin,
+                price_currency=query.currency,
+            )
+        ]
+    )
+    service = ImportService(
+        import_repo, operations, assets, portfolios, [parser], provider
+    )
+
+    row = _preview(service).rows[0]
+
+    assert row.row_status == "unrecognized"
+    assert "Multiple Bossa-supported listings" in row.message
+    assert "FUND.L" in row.message
+    assert "FUND.SW" in row.message
+    assert row.payload["ticker"] is None
+
+
+def test_a_bos_lookup_failure_is_visible_and_retryable(
+    import_repo: MagicMock,
+    operations: MagicMock,
+    assets: MagicMock,
+    portfolios: MagicMock,
+    parser: FakeParser,
+) -> None:
+    parser.parser_id = "bos"
+    query = SecurityReferenceQuery("US67066G1040", "USD")
+    provider = FakeSecurityReferenceProvider({})
+    provider.failure = SecurityReferenceUnavailableError()
+    parser.result = ParseResult(
+        rows=[
+            _buy(
+                1,
+                ticker=None,
+                exchange_hint=None,
+                isin=query.isin,
+                price_currency=query.currency,
+            )
+        ]
+    )
+    service = ImportService(
+        import_repo, operations, assets, portfolios, [parser], provider
+    )
+
+    row = _preview(service).rows[0]
+
+    assert row.row_status == "unrecognized"
+    assert "OpenFIGI lookup is unavailable" in row.message
 
 
 def test_preview_refuses_a_file_over_the_limit(service: ImportService) -> None:
@@ -1325,3 +1816,59 @@ def test_a_file_with_nothing_before_the_start_opens_nothing_and_does_not_warn(
     response = _preview(service)
 
     assert sorted(_statuses(response)) == [3, 4]
+
+
+def test_bos_import_replays_same_day_rows_in_reverse_source_order(
+    service: ImportService,
+    parser: FakeParser,
+    operations: MagicMock,
+) -> None:
+    day = datetime(2023, 10, 10, tzinfo=UTC)
+    parser.parser_id = "bos"
+    parser.result = ParseResult(
+        rows=[
+            _row(
+                111,
+                "buy",
+                operation_date=day,
+                ticker="DNP.PL",
+                exchange_hint="PL",
+                quantity=D("5"),
+                price=D("429.016"),
+                amount=D("9826.06"),
+            ),
+            _row(114, "deposit", operation_date=day, amount=D("1000")),
+            _row(115, "deposit", operation_date=day, amount=D("9000")),
+        ],
+        expectations=ImportExpectations(
+            open_positions={"DNP.PL": D("5")},
+            cash_total=D("173.94"),
+        ),
+    )
+    operation_repo = MagicMock()
+    operation_repo.list_by_portfolio.return_value = []
+    ledger_service = OperationService(
+        MagicMock(),
+        MagicMock(),
+        operation_repo,
+        MagicMock(),
+        PortfolioLedger(),
+        MagicMock(),
+    )
+    operations.preview_state.side_effect = ledger_service.preview_state
+
+    preview = _preview(service)
+
+    assert preview.reconciliation is not None
+    assert preview.reconciliation.ledger_error is None
+    assert preview.reconciliation.matched
+
+    operations.record_many_core.return_value = [
+        SimpleNamespace(id=101),
+        SimpleNamespace(id=102),
+        SimpleNamespace(id=103),
+    ]
+    _upload(service)
+
+    drafts = operations.record_many_core.call_args.args[0]
+    assert [draft.row_number for draft in drafts] == [115, 114, 111]

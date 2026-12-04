@@ -15,6 +15,7 @@ from typing import Protocol
 from fastapi import status
 
 from app.core.errors import APIError
+from app.core.security_reference import ResolvedSecurityReference
 
 
 class ImportParseError(APIError):
@@ -41,7 +42,10 @@ class ParsedRow:
     name when known from the source (e.g. from XTB's Category column); for
     asset-bound operations (buy/sell/dividend) with unknown ticker, this guides
     automatic asset creation. `isin` identifies an asset when the source has
-    no ticker. `ratio` is read only by a "split" row (the quantity is multiplied
+    no ticker. `price_currency` is the quoted currency, which may differ from
+    the account currency in `amount`. `security_reference` is populated only
+    after a provider lookup; `asset_resolution_message` explains an unresolved
+    lookup. `ratio` is read only by a "split" row (the quantity is multiplied
     by it; no cash moves, `amount` is 0).
     """
 
@@ -59,6 +63,9 @@ class ParsedRow:
     asset_class: str | None = None
     ratio: Decimal | None = None
     isin: str | None = None
+    price_currency: str | None = None
+    security_reference: ResolvedSecurityReference | None = None
+    asset_resolution_message: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
