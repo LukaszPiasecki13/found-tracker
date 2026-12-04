@@ -40,8 +40,9 @@ class ParsedRow:
     source and is stable across exports. `asset_class` is the asset's class
     name when known from the source (e.g. from XTB's Category column); for
     asset-bound operations (buy/sell/dividend) with unknown ticker, this guides
-    automatic asset creation. `ratio` is read only by a "split" row (the
-    quantity is multiplied by it; no cash moves, `amount` is 0).
+    automatic asset creation. `isin` identifies an asset when the source has
+    no ticker. `ratio` is read only by a "split" row (the quantity is multiplied
+    by it; no cash moves, `amount` is 0).
     """
 
     row_number: int
@@ -57,6 +58,7 @@ class ParsedRow:
     notes: str = ""
     asset_class: str | None = None
     ratio: Decimal | None = None
+    isin: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -271,6 +271,16 @@ def test_find_by_ticker_normalizes_the_lookup_key(
     asset_repo.find_by_ticker.assert_called_once_with("CDR.WA")
 
 
+def test_find_by_isin_normalizes_the_lookup_key(
+    service: AssetService, asset_repo: MagicMock
+) -> None:
+    found = SimpleNamespace(id=1)
+    asset_repo.find_by_isin.return_value = found
+
+    assert service.find_by_isin(" plpzu0000011 ") is found
+    asset_repo.find_by_isin.assert_called_once_with("PLPZU0000011")
+
+
 # --- get_or_create_by_ticker (no-commit core) ---
 
 

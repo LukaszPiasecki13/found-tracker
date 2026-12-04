@@ -63,12 +63,16 @@ def state_of(
 
 def _asset_key(row: ImportRow, pseudo_ids: Mapping[str, int]) -> tuple[int, str] | None:
     """The asset a row trades (its id, or the placeholder of an asset still to be
-    created) and the app's ticker; `None` for a row without an asset."""
+    created) and a stable identifier; `None` for a row without an asset."""
     ticker = row.payload.get("ticker")
-    if not ticker:
-        return None
-    name = app_ticker(ticker, row.payload.get("exchange_hint"))
-    return (row.asset_id if row.asset_id is not None else pseudo_ids[name]), name
+    if ticker:
+        name = app_ticker(ticker, row.payload.get("exchange_hint"))
+        asset_id = row.asset_id if row.asset_id is not None else pseudo_ids[name]
+        return asset_id, name
+    isin = row.payload.get("isin")
+    if isin and row.asset_id is not None:
+        return row.asset_id, isin
+    return None
 
 
 def _opening_payload(
@@ -89,6 +93,7 @@ def _opening_payload(
         "external_ref": external_ref,
         "asset_class": None,
         "ratio": None,
+        "isin": None,
     }
     payload.update(fields)
     return payload
@@ -111,14 +116,15 @@ def build_opening_rows(
     balance: OpeningBalance,
     start_date: date,
     sources: Mapping[int, ImportRow],
-    tickers: Mapping[int, str],
+    asset_keys: Mapping[int, str],
 ) -> list[ImportRow]:
     """The rows that book `balance`: the deposit first, then a buy per lot.
 
     `sources` maps an asset (its id, or the placeholder of one still to be
-    created) to a row of the file that traded it - its ticker and class are
-    copied - and `tickers` to the app's ticker. Numbers are negative and rise to
-    -1, so the deposit sorts first and no number collides with the file's."""
+    created) to a row of the file that traded it - its ticker, ISIN and class
+    are copied - and `asset_keys` to its stable identifier. Numbers are negative
+    and rise to -1, so the deposit sorts first and no number collides with the
+    file's."""
     count = (1 if balance.deposit > _ZERO else 0) + len(balance.buys)
     number = -count
     rows: list[ImportRow] = []
@@ -138,7 +144,7 @@ def build_opening_rows(
         payload = _opening_payload(
             start_date,
             f"{OPENING_REF_PREFIX}{start_date.isoformat()}:"
-            f"{tickers[buy.asset_id]}:{buy.lot_number}",
+            f"{asset_keys[buy.asset_id]}:{buy.lot_number}",
             operation_type="buy",
             amount=_plain(cost),
             quantity=_plain(buy.quantity),
@@ -147,6 +153,7 @@ def build_opening_rows(
             ticker=source["ticker"],
             exchange_hint=source.get("exchange_hint"),
             asset_class=source.get("asset_class"),
+            isin=source.get("isin"),
             notes=f"Opening balance: lot {buy.lot_number}",
         )
         rows.append(
@@ -228,13 +235,13 @@ def apply_start_date(
     pseudo_ids = pseudo_asset_ids(usable)
     balance = opening_balance(state_of(operations, usable, pseudo_ids))
     sources: dict[int, ImportRow] = {}
-    tickers: dict[int, str] = {}
+    asset_keys: dict[int, str] = {}
     for row in usable:
         key = _asset_key(row, pseudo_ids)
         if key is not None:
             sources.setdefault(key[0], row)
-            tickers.setdefault(key[0], key[1])
-    opening = build_opening_rows(balance, start_date, sources, tickers)
+            asset_keys.setdefault(key[0], key[1])
+    opening = build_opening_rows(balance, start_date, sources, asset_keys)
     classify_against_stored(
         opening, operations.opening_operations(portfolio_id, owner_id)
     )

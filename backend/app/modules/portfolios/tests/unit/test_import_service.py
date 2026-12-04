@@ -115,6 +115,7 @@ def operations() -> MagicMock:
 def assets() -> MagicMock:
     mock = MagicMock()
     mock.find_by_ticker.side_effect = lambda ticker: DNP if ticker == "DNP.WA" else None
+    mock.find_by_isin.return_value = None
     mock.find_by_id.return_value = DNP
     return mock
 
@@ -614,6 +615,50 @@ def test_a_buy_without_a_ticker_is_unrecognized(
     assert _preview(service).rows[0].row_status == "unrecognized"
 
 
+def test_a_buy_with_a_known_isin_is_matched_without_a_ticker(
+    service: ImportService, parser: FakeParser, assets: MagicMock
+) -> None:
+    asset = SimpleNamespace(id=81, archived_at=None)
+    assets.find_by_isin.return_value = asset
+    parser.result = ParseResult(
+        rows=[
+            _buy(
+                1,
+                ticker=None,
+                exchange_hint=None,
+                isin="PLPZU0000011",
+            )
+        ]
+    )
+
+    row = _preview(service).rows[0]
+
+    assert row.row_status == "ok"
+    assert row.asset_id == asset.id
+    assert row.payload["isin"] == "PLPZU0000011"
+    assets.find_by_isin.assert_called_once_with("PLPZU0000011")
+    assets.find_by_ticker.assert_not_called()
+
+
+def test_a_buy_with_an_unknown_isin_is_unresolved(
+    service: ImportService, parser: FakeParser, assets: MagicMock
+) -> None:
+    parser.result = ParseResult(
+        rows=[_buy(1, ticker=None, exchange_hint=None, isin="PL0000000000")]
+    )
+
+    row = _preview(service).rows[0]
+
+    assert row.row_status == "unrecognized"
+    assert "ISIN" in row.message
+    assert row.asset_id is None
+    assets.find_by_isin.assert_called_once_with("PL0000000000")
+    assets.find_by_ticker.assert_not_called()
+    with pytest.raises(ImportUnresolvedRowsError) as exc_info:
+        _upload(service)
+    assert exc_info.value.row_numbers == [1]
+
+
 def test_preview_refuses_a_file_over_the_limit(service: ImportService) -> None:
     with pytest.raises(ImportFileTooLargeError) as exc_info:
         service.preview(
@@ -1040,6 +1085,35 @@ def test_opening_payload_keys_match_a_parsed_row(
     expected = set(row_payload(_row(1)))
     assert set(rows[-2].payload) - {"skip_reason"} == expected
     assert set(rows[-1].payload) - {"skip_reason"} == expected
+
+
+def test_isin_trade_is_kept_in_the_opening_balance(
+    service: ImportService,
+    parser: FakeParser,
+    assets: MagicMock,
+    started: OperationService,
+) -> None:
+    asset = SimpleNamespace(id=81, ticker="PZU.WA", archived_at=None)
+    assets.find_by_isin.return_value = asset
+    parser.result = ParseResult(
+        rows=[
+            _row(1, "deposit", operation_date=_day(5), amount=D("1000")),
+            _buy(
+                2,
+                ticker=None,
+                exchange_hint=None,
+                isin="PLPZU0000011",
+                operation_date=_day(6),
+            ),
+        ]
+    )
+
+    rows = _rows(_preview(service))
+
+    assert rows[-1].asset_id == asset.id
+    assert rows[-1].payload["ticker"] is None
+    assert rows[-1].payload["isin"] == "PLPZU0000011"
+    assert rows[2].row_status == "skip"
 
 
 def test_a_parse_issue_still_blocks_the_commit(

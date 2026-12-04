@@ -192,6 +192,15 @@ class ImportPreparer:
         if operation_type not in ASSET_OPERATIONS:
             return ImportRowStatus.OK, None, None
         # Asset operation: need to check if asset exists
+        if row.isin:
+            asset = self._assets.find_by_isin(row.isin)
+            if asset is None:
+                message = f"Asset with ISIN '{row.isin}' is unknown"
+                return ImportRowStatus.UNRECOGNIZED, message, None
+            if asset.archived_at is not None:
+                message = f"Asset with ISIN '{row.isin}' is archived"
+                return ImportRowStatus.UNRECOGNIZED, message, None
+            return ImportRowStatus.OK, _row_note(row) or None, asset.id
         if not row.ticker:
             message = "No ticker - cannot identify the asset"
             return ImportRowStatus.UNRECOGNIZED, message, None

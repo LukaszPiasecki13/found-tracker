@@ -23,6 +23,11 @@ def _bos_csv(rows: list[str]) -> bytes:
     return content.encode("utf-8")
 
 
+def _bos_history_csv(rows: list[str]) -> bytes:
+    header = "data;tytuł operacji;szczegóły;kwota"
+    return "\n".join([header, *rows]).encode("windows-1250")
+
+
 def _pln_pair(day: str, currency: str, rate: str) -> list[str]:
     """The two rows of one PLN -> `currency` conversion, as the export lists them."""
     title = f"Wymiana waluty PLN/{currency} {rate}"
@@ -41,6 +46,11 @@ def test_parser_satisfies_the_port(parser: BosParser) -> None:
 class TestSniff:
     def test_recognizes_bos_csv(self, parser: BosParser) -> None:
         content = _bos_csv(["10.10.2023;IKE 111111;PLN;Przelew do DM BOŚ;100"])
+        assert parser.sniff("test.csv", content) is True
+
+    def test_recognizes_current_history_export(self, parser: BosParser) -> None:
+        content = _bos_history_csv(["2026-11-10;Przelew do DM BOŚ;;1000,00"])
+
         assert parser.sniff("test.csv", content) is True
 
     def test_rejects_xlsx_file(self, parser: BosParser) -> None:
@@ -75,6 +85,22 @@ class TestDeposit:
         assert row.operation_date == datetime(2023, 10, 10, tzinfo=UTC)
         assert row.ticker is None
         assert row.quantity == D("0")
+
+    def test_current_history_export_parses_all_operation_types_in_sample(
+        self, parser: BosParser
+    ) -> None:
+        content = _bos_history_csv(
+            [
+                "2026-11-10;Rozliczenie transakcji kupna:;"
+                "Przykładowa spółka (PLPZU0000011) 3 x 100 PLN nr 123;-300",
+                "2026-11-09;Przelew do DM BOŚ;;1000",
+            ]
+        )
+
+        result = parser.parse(content)
+
+        assert result.issues == []
+        assert [row.operation_type for row in result.rows] == ["buy", "deposit"]
 
 
 # AC-03: Withdrawal
@@ -166,6 +192,66 @@ class TestBuy:
         # The EUR amount is booked in PLN at the file's conversion rate.
         assert row.amount == D("9797.65")
 
+    def test_current_history_buy_uses_isin_without_guessing_a_ticker(
+        self, parser: BosParser
+    ) -> None:
+        content = _bos_history_csv(
+            [
+                "2026-11-10;Rozliczenie transakcji kupna:;"
+                "Przykładowa spółka (PLPZU0000011) 3 x 100,25 PLN nr 123; -300,75"
+            ]
+        )
+
+        result = parser.parse(content)
+
+        assert len(result.rows) == 1
+        assert result.issues == []
+        row = result.rows[0]
+        assert row.operation_type == "buy"
+        assert row.operation_date == datetime(2026, 11, 10, tzinfo=UTC)
+        assert row.ticker is None
+        assert row.isin == "PLPZU0000011"
+        assert row.quantity == D("3")
+        assert row.price == D("100.25")
+        assert row.amount == D("300.75")
+        assert row.external_ref == "bos:123"
+
+    def test_history_export_with_currency_column_converts_foreign_buy_to_pln(
+        self, parser: BosParser
+    ) -> None:
+        content = (
+            "data;tytuł operacji;szczegóły;kwota;waluta\n"
+            "2026-11-06;Wymiana waluty PLN/USD 4.0000;;-100,00;PLN\n"
+            "2026-11-06;Wymiana waluty PLN/USD 4.0000;;400,00;USD\n"
+            "2026-11-10;Rozliczenie transakcji kupna:;"
+            "Przykładowa spółka (PLPZU0000011) 10 x 100.00 USD nr Z123;-1000,00;USD"
+        ).encode()
+
+        assert parser.sniff("historia.csv", content)
+        result = parser.parse(content)
+
+        assert result.issues == []
+        [row] = result.rows
+        assert row.operation_type == "buy"
+        assert row.isin == "PLPZU0000011"
+        assert row.amount == D("4000.00")
+        assert row.price == D("100.00")
+
+    def test_history_foreign_currency_without_pln_rate_is_an_issue(
+        self, parser: BosParser
+    ) -> None:
+        content = (
+            "data;tytuł operacji;szczegóły;kwota;waluta\n"
+            "2026-11-10;Rozliczenie transakcji kupna:;"
+            "Przykładowa spółka (PLPZU0000011) 10 x 100.00 USD nr Z123;-1000,00;USD"
+        ).encode()
+
+        result = parser.parse(content)
+
+        assert result.rows == []
+        assert len(result.issues) == 1
+        assert result.issues[0].message == "No PLN rate for USD in the file"
+
 
 # AC-06: Sell transaction
 class TestSell:
@@ -186,6 +272,24 @@ class TestSell:
         assert row.quantity == D("15.000000")
         assert row.price == D("456.100000")
         assert row.external_ref == "bos:000000003502"
+
+    def test_current_history_sell_keeps_isin_without_guessing_a_ticker(
+        self, parser: BosParser
+    ) -> None:
+        content = _bos_history_csv(
+            [
+                "2026-11-10;Rozliczenie transakcji sprzedaży:;"
+                "Przykładowa spółka (PLPZU0000011) 3 x 105,25 PLN nr 124;315,75"
+            ]
+        )
+
+        row = parser.parse(content).rows[0]
+
+        assert row.operation_type == "sell"
+        assert row.ticker is None
+        assert row.isin == "PLPZU0000011"
+        assert row.quantity == D("3")
+        assert row.price == D("105.25")
 
 
 # AC-07: Dividend brutto

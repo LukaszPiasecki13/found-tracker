@@ -1,6 +1,6 @@
 """CSV export adapter from DM BOŚ (Polish bank) for ImportParser port.
 
-Operations parsed from CSV: Data; Rachunek; Waluta; Tytuł operacji; Wartość.
+Operations parsed from legacy and current BOŚ CSV exports.
 Uses only stdlib (csv, re, datetime, decimal).
 Encoding: UTF-8 with BOM or Windows-1250 fallback.
 """
@@ -40,6 +40,15 @@ _BASE_CURRENCY = "PLN"
 # "Wymiana waluty PLN/USD 3.6118": the account's own conversion, PLN per one unit.
 _PLN_EXCHANGE = re.compile(r"^Wymiana waluty PLN/([A-Z]{3}) ([\d,.]+)$")
 _GROSZ = Decimal("0.01")
+_LEGACY_COLUMNS = {
+    "Data",
+    "Rachunek",
+    "Waluta",
+    "Tytuł operacji",
+    "Wartość",
+}
+_HISTORY_COLUMNS = {"data", "tytuł operacji", "szczegóły", "kwota"}
+_HISTORY_CURRENCY_COLUMNS = _HISTORY_COLUMNS | {"waluta"}
 
 
 def _listing(ticker: str) -> tuple[str, str | None]:
@@ -85,15 +94,12 @@ class BosParser(ImportParser):
             if not header_fields:
                 return False
 
-            expected_columns = {
-                "Data",
-                "Rachunek",
-                "Waluta",
-                "Tytuł operacji",
-                "Wartość",
-            }
             actual_columns = set(header_fields)
-            return expected_columns == actual_columns
+            return actual_columns in (
+                _LEGACY_COLUMNS,
+                _HISTORY_COLUMNS,
+                _HISTORY_CURRENCY_COLUMNS,
+            )
         except Exception:
             return False
 
@@ -120,17 +126,19 @@ class BosParser(ImportParser):
 
         # Parse header manually
         header_fields = lines[0].strip().split(";")
-        expected_columns = {
-            "Data",
-            "Rachunek",
-            "Waluta",
-            "Tytuł operacji",
-            "Wartość",
-        }
-        if set(header_fields) != expected_columns:
+        columns = set(header_fields)
+        if columns not in (
+            _LEGACY_COLUMNS,
+            _HISTORY_COLUMNS,
+            _HISTORY_CURRENCY_COLUMNS,
+        ):
             raise ImportParseError(
-                f"CSV header mismatch. Expected columns: {expected_columns}"
+                "CSV header mismatch. Expected a supported BOŚ export header"
             )
+        is_history_export = columns in (
+            _HISTORY_COLUMNS,
+            _HISTORY_CURRENCY_COLUMNS,
+        )
 
         # Convert data lines to dict rows (skip header, handle empty lines)
         raw_rows: list[dict[str, str]] = []
@@ -147,6 +155,18 @@ class BosParser(ImportParser):
             )
             row = next(row_reader, None)
             if row is not None:
+                if is_history_export:
+                    title = row.get("tytuł operacji", "").strip()
+                    details = row.get("szczegóły", "").strip()
+                    row = {
+                        "Data": row.get("data", ""),
+                        "Waluta": row.get("waluta", _BASE_CURRENCY),
+                        "Tytuł operacji": " ".join(
+                            part for part in (title, details) if part
+                        ),
+                        "Wartość": row.get("kwota", ""),
+                        "_history_export": "true",
+                    }
                 raw_rows.append(row)
 
         # Find and mark currency exchange pairs to skip
@@ -164,7 +184,13 @@ class BosParser(ImportParser):
 
             row_number = idx + 2  # +1 for header, +1 for 1-based indexing
             self._process_data_row(
-                raw_row, row_number, parsed_rows, issues, open_positions, rates
+                raw_row,
+                row_number,
+                parsed_rows,
+                issues,
+                open_positions,
+                rates,
+                tickerless=raw_row.get("_history_export") == "true",
             )
 
         # Generate stable external_refs for rows without natural ID
@@ -181,14 +207,16 @@ class BosParser(ImportParser):
 
     @staticmethod
     def _parse_date(date_str: str) -> datetime | None:
-        """Parse DD.MM.YYYY format to UTC datetime.
+        """Parse supported BOŚ date formats to UTC datetime.
 
         Returns None if format is invalid.
         """
-        try:
-            return datetime.strptime(date_str, "%d.%m.%Y").replace(tzinfo=UTC)
-        except ValueError, AttributeError:
-            return None
+        for date_format in ("%Y-%m-%d", "%d.%m.%Y"):
+            try:
+                return datetime.strptime(date_str, date_format).replace(tzinfo=UTC)
+            except ValueError:
+                continue
+        return None
 
     @staticmethod
     def _parse_amount(amount_str: str) -> Decimal | None:
@@ -288,6 +316,8 @@ class BosParser(ImportParser):
         operation_date: datetime,
         currency: str,
         row_number: int,
+        *,
+        tickerless: bool = False,
     ) -> ParsedRow | ParseIssue | None:
         """Parse operation type and fields from title.
 
@@ -328,11 +358,15 @@ class BosParser(ImportParser):
             )
 
         # Try buy transaction
-        if result := self._try_buy(title, amount, operation_date, row_number):
+        if result := self._try_buy(
+            title, amount, operation_date, row_number, tickerless=tickerless
+        ):
             return result
 
         # Try sell transaction
-        if result := self._try_sell(title, amount, operation_date, row_number):
+        if result := self._try_sell(
+            title, amount, operation_date, row_number, tickerless=tickerless
+        ):
             return result
 
         # Try dividend (brutto or netto)
@@ -395,6 +429,8 @@ class BosParser(ImportParser):
         issues: list[ParseIssue],
         open_positions: dict[str, Decimal],
         rates: dict[str, list[tuple[datetime, Decimal]]],
+        *,
+        tickerless: bool = False,
     ) -> None:
         """Process a single CSV row; update parsed_rows, issues, and positions."""
         # Parse date
@@ -441,7 +477,12 @@ class BosParser(ImportParser):
 
         # Try to match operation type
         result = self._parse_operation(
-            title, amount, operation_date, currency, row_number
+            title,
+            amount,
+            operation_date,
+            currency,
+            row_number,
+            tickerless=tickerless,
         )
         if isinstance(result, ParseIssue):
             issues.append(result)
@@ -465,8 +506,32 @@ class BosParser(ImportParser):
         amount: Decimal,
         operation_date: datetime,
         row_number: int,
+        *,
+        tickerless: bool = False,
     ) -> ParsedRow | ParseIssue | None:
         """Try to parse buy transaction."""
+        if tickerless:
+            match = re.match(
+                r"^Rozliczenie transakcji kupna:\s*(.+?) "
+                r"\(([A-Z0-9]{12})\) ([\d,.]+) x ([\d,.]+) "
+                r"([A-Z]{3}) nr (\S+)$",
+                title,
+            )
+            if match:
+                return self._build_trade_row(
+                    "buy",
+                    None,
+                    match.group(3).replace(",", "."),
+                    match.group(4).replace(",", "."),
+                    match.group(6),
+                    amount,
+                    operation_date,
+                    row_number,
+                    title,
+                    isin=match.group(2),
+                )
+            return None
+
         # Try full format first: NAME (ISIN) TICKER QTY x PRICE
         match = re.match(
             r"^Rozliczenie transakcji kupna: ([^(]+) \(([A-Z0-9]{12})\) "
@@ -521,8 +586,32 @@ class BosParser(ImportParser):
         amount: Decimal,
         operation_date: datetime,
         row_number: int,
+        *,
+        tickerless: bool = False,
     ) -> ParsedRow | ParseIssue | None:
         """Try to parse sell transaction."""
+        if tickerless:
+            match = re.match(
+                r"^Rozliczenie transakcji sprzedaży:\s*(.+?) "
+                r"\(([A-Z0-9]{12})\) ([\d,.]+) x ([\d,.]+) "
+                r"([A-Z]{3}) nr (\S+)$",
+                title,
+            )
+            if match:
+                return self._build_trade_row(
+                    "sell",
+                    None,
+                    match.group(3).replace(",", "."),
+                    match.group(4).replace(",", "."),
+                    match.group(6),
+                    amount,
+                    operation_date,
+                    row_number,
+                    title,
+                    isin=match.group(2),
+                )
+            return None
+
         # Try full format first: NAME (ISIN) TICKER QTY x PRICE
         match = re.match(
             r"^Rozliczenie transakcji sprzedaży: ([^(]+) \(([A-Z0-9]{12})\) "
@@ -574,7 +663,7 @@ class BosParser(ImportParser):
     def _build_trade_row(
         self,
         operation_type: str,
-        ticker: str,
+        ticker: str | None,
         qty_str: str,
         price_str: str,
         ref: str,
@@ -582,6 +671,8 @@ class BosParser(ImportParser):
         operation_date: datetime,
         row_number: int,
         title: str,
+        *,
+        isin: str | None = None,
     ) -> ParsedRow | ParseIssue:
         """Build a trade (buy/sell) row after successful regex match."""
         try:
@@ -595,7 +686,7 @@ class BosParser(ImportParser):
                 raw={"title": title},
             )
 
-        symbol, exchange = _listing(ticker)
+        symbol, exchange = (None, None) if ticker is None else _listing(ticker)
         return ParsedRow(
             row_number=row_number,
             operation_type=operation_type,
@@ -604,6 +695,7 @@ class BosParser(ImportParser):
             external_ref=f"bos:{ref}",
             ticker=symbol,
             exchange_hint=exchange,
+            isin=isin,
             quantity=qty,
             price=price,
             notes="",
@@ -735,6 +827,7 @@ class BosParser(ImportParser):
                 notes=row.notes,
                 asset_class=row.asset_class,
                 ratio=row.ratio,
+                isin=row.isin,
             )
             result.append(new_row)
 

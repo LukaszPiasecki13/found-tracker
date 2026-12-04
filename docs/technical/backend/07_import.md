@@ -20,15 +20,15 @@ applies_to:
 
 # Import danych z plików banków
 
-Import pozwala wczytać eksport z banku lub domu maklerskiego i **sprawdzić, czy operacje i stan portfela zgadzają się z plikiem** — to główny cel (raport zgodności). Pierwszym źródłem jest raport XTB (`.xlsx`). Decyzja i uzasadnienie: [ADR-0018](../adr/0018-architektura-importu.md) (`Proposed`); ten dokument opisuje **kod**, w tym odstępstwa od ADR-a (§6). Operacje i księga: [`05_portfolios_module.md`](./05_portfolios_module.md).
+Import pozwala wczytać eksport z banku lub domu maklerskiego i **sprawdzić, czy operacje i stan portfela zgadzają się z plikiem** — to główny cel (raport zgodności). Obsługiwane źródła to raport XTB (`.xlsx`) i historia finansowa BOŚ (`.csv`). Decyzja i uzasadnienie: [ADR-0018](../adr/0018-architektura-importu.md) (`Proposed`); ten dokument opisuje **kod**, w tym odstępstwa od ADR-a (§6). Operacje i księga: [`05_portfolios_module.md`](./05_portfolios_module.md).
 
 ## 1. Wzorzec: port, adapter, rejestr
 
 ```
 core/import_parser.py            port: ImportParser (Protocol), ParsedRow, ParseIssue,
                                  ImportExpectations, ParseResult, ImportParseError
-infrastructure/import_parsers/   adaptery (jedyne miejsce z openpyxl): XtbParser
-portfolios/wiring.py             rejestr: build_import_parsers() -> (XtbParser(), ...)
+infrastructure/import_parsers/   adaptery: XtbParser (openpyxl), BosParser (CSV)
+portfolios/wiring.py             rejestr: build_import_parsers() -> parsery źródeł
 portfolios/services/imports.py   ImportService — nie zna żadnego formatu pliku
 portfolios/services/import_preparation.py
                                  ImportPreparer — wybór parsera, parsowanie,
@@ -36,8 +36,8 @@ portfolios/services/import_preparation.py
 ```
 
 - **Strategy + Registry:** `ImportPreparer` (składany wewnątrz `ImportService`) bierze pierwszy parser z rejestru, którego `sniff(filename, content)` przyjmie plik. **Nowe źródło = nowy adapter + wpis w `build_import_parsers()`** — `ImportService` się nie zmienia (test: `test_a_new_source_needs_no_change_in_the_service`).
-- **Adapter** zna tylko bibliotekę standardową, `openpyxl` i `app.core`; nie zna modułów, ORM ani `AssetService`. Zwraca wiersze neutralne wobec źródła (`ParsedRow`: typ operacji jako tekst wartości `OperationType`, surowy ticker i sufiks giełdy, ilość, cena, kwota, data UTC, `external_ref`). Egzekwuje to `core/tests/test_architecture.py`.
-- **Mapowanie na aplikację** (ticker źródła → ticker aplikacji: `.PL` → `.WA`, `.US` → bez sufiksu, `.DE` → `.DE`; rozpoznanie waloru, deduplikacja, zapis) należy do `ImportPreparer`/`ImportService` i `import_mapping.py`. Raport zgodności liczy `ImportReconciler` (`import_reconciliation.py`).
+- **Adapter** zna tylko bibliotekę standardową, `openpyxl` i `app.core`; nie zna modułów, ORM ani `AssetService`. Zwraca wiersze neutralne wobec źródła (`ParsedRow`: typ operacji jako tekst wartości `OperationType`, ticker lub ISIN, sufiks giełdy, ilość, cena, kwota, data UTC, `external_ref`). Egzekwuje to `core/tests/test_architecture.py`.
+- **Mapowanie na aplikację** (ticker źródła → ticker aplikacji: `.PL` → `.WA`, `.US` → bez sufiksu, `.DE` → `.DE`; identyfikacja po ISIN, deduplikacja, zapis) należy do `ImportPreparer`/`ImportService` i `import_mapping.py`. Raport zgodności liczy `ImportReconciler` (`import_reconciliation.py`).
 
 ## 2. Przepływ
 
@@ -55,7 +55,7 @@ Plik jest wysyłany dwa razy (podgląd, import): serwer niczego nie przechowuje 
 
 Wszystko jest scoped do właściciela; cudzy portfel lub paczka → 404. Metoda serwisu nazywa się `confirm` (test architektury zabrania wywołań `.commit(` poza granicą transakcji).
 
-**Statusy wiersza:** `ok` (do zapisania; nieznane walory będą utworzone przy zatwierdzeniu), `duplicate` (operacja z tym `external_ref` już jest w portfelu), `unrecognized` (nieznany typ, brak tickera, zarchiwizowany walor, wiersz nieczytelny dla parsera), `error` (zarezerwowany; dziś żaden wiersz go nie dostaje), `skip` (kwota 0 — nic do zapisania, albo wiersz sprzed daty startu Portfela, wtedy `payload.skip_reason = "before_start_date"`). Zatwierdzenie blokują tylko `unrecognized` i `error` (409 `IMPORT_UNRESOLVED_ROWS`); `duplicate` i `skip` są pomijane.
+**Statusy wiersza:** `ok` (do zapisania; nieznane walory identyfikowane tickerem będą utworzone przy zatwierdzeniu), `duplicate` (operacja z tym `external_ref` już jest w portfelu), `unrecognized` (nieznany typ, brak tickera i ISIN, nieznany/zarchiwizowany ISIN lub walor, wiersz nieczytelny dla parsera), `error` (zarezerwowany; dziś żaden wiersz go nie dostaje), `skip` (kwota 0 — nic do zapisania, albo wiersz sprzed daty startu Portfela, wtedy `payload.skip_reason = "before_start_date"`). Zatwierdzenie blokują tylko `unrecognized` i `error` (409 `IMPORT_UNRESOLVED_ROWS`); `duplicate` i `skip` są pomijane.
 
 **Saldo otwarcia ([ADR-0027](../adr/0027-saldo-otwarcia-i-data-startu-portfela.md)).** Gdy Portfel ma `start_date`, wiersze pliku sprzed północy tego dnia (Europe/Warsaw) są `skip`, a to, co po nich zostało (gotówka i otwarte partie FIFO), księguje się jako wiersze o ujemnych numerach: wpłata i zakup na partię, z `external_ref` `opening:<data>:…` i datą równą granicy. Gdy Portfel ma już takie operacje, wiersze otwarcia są `duplicate` albo `skip`, a różnicę wartości pokazuje komunikat pierwszego z nich; nic nie jest nadpisywane. Nieczytelny wiersz (`ParseIssue`) dalej blokuje zatwierdzenie.
 
@@ -63,8 +63,9 @@ Wszystko jest scoped do właściciela; cudzy portfel lub paczka → 404. Metoda 
 
 **Cofnięcie:** operacja zmieniona ręcznie (`edited_at` ustawia `OperationService.update` przy faktycznej zmianie pola) blokuje cofnięcie — 409 `IMPORT_BATCH_HAS_EDITS` z id operacji, nic nie jest usuwane. Cofnięty plik można zaimportować od nowa, bo po cofnięciu nic z niego nie zostaje.
 
-## 3. Adapter XTB
+## 3. Adaptery XTB i BOŚ
 
+### XTB
 Operacje powstają z arkusza `Cash Operations` (źródło prawdy); jedynym wyjątkiem są splity (niżej). `Open Positions` i `Closed Positions` służą poza tym do oczekiwań. Kolumny są czytane po nagłówkach, nie po literach.
 
 | Typ w XTB | Wynik | Uwagi |
@@ -83,6 +84,16 @@ Operacje powstają z arkusza `Cash Operations` (źródło prawdy); jedynym wyją
 - **Waluta:** kwoty w pliku są w walucie konta (portfela), opłata 0 (kwota jest już netto). Gdy kwota transakcji różni się od ilość × cena o więcej niż 0,01 (akcje w USD/EUR kupione za PLN), `fx_rate = kwota / (ilość × cena)` — ledger księguje wtedy dokładnie kwotę z pliku, a wiersz ma komunikat o kursie. Dywidenda: `fx_rate = 1`, kwota w walucie konta.
 - **Klasa waloru:** z kolumny `Category` (`STOCK` → `Stock`, `ETF` → `ETF`, inne → `Title`).
 - **Bezpieczeństwo pliku:** przed otwarciem archiwum sprawdzane są łączny rozmiar po rozpakowaniu (≤ 50 MB), liczba wpisów (≤ 100) i stopień kompresji (≤ 100); arkusz ma ≤ 20 000 wierszy; skoroszyt otwierany jest `read_only`, `data_only`. Naruszenie → 422 `IMPORT_PARSE_FAILED`.
+
+### BOŚ — historia finansowa CSV
+
+Parser rozpoznaje starszy nagłówek i dwa warianty aktualnego:
+
+- starszy: `Data;Rachunek;Waluta;Tytuł operacji;Wartość` (data `DD.MM.YYYY`);
+- aktualny bez waluty: `data;tytuł operacji;szczegóły;kwota` (data `YYYY-MM-DD`, kwoty traktowane jako PLN);
+- aktualny z walutą: `data;tytuł operacji;szczegóły;kwota;waluta` (data `YYYY-MM-DD`).
+
+Aktualny eksport jest dekodowany jako UTF-8 lub Windows-1250. Parser łączy tytuł ze szczegółami, aby odczytać opis operacji. W wariancie z kolumną `waluta` kwoty obce są przeliczane na PLN po kursach wymiany PLN obecnych w pliku; bez takiego kursu wiersz dostaje `ParseIssue`. Pary wymiany walut są pomijane. Kupno i sprzedaż zawierają w szczegółach ISIN, ilość, cenę i numer operacji, ale nie ticker; kwota jest księgowana jako wartość bezwzględna. Wiersze kupna/sprzedaży są dopasowywane wyłącznie po ISIN — brak waloru o takim ISIN (lub walor zarchiwizowany) daje `unrecognized` i blokuje zatwierdzenie przez `IMPORT_UNRESOLVED_ROWS`, bez zgadywania tickera ani tworzenia waloru. Wpłata `Przelew do DM BOŚ` nie wymaga waloru. Testy historii sprawdzają oba aktualne nagłówki; testy starszego formatu obejmują również sprzedaż, wypłatę, dywidendę i opłatę.
 
 ## 4. Raport zgodności
 
@@ -106,7 +117,7 @@ Operacje powstają z arkusza `Cash Operations` (źródło prawdy); jedynym wyją
 
 | Zagadnienie | ADR-0018 | Kod |
 |---|---|---|
-| Walory nieznane w bazie | zatwierdzenie tworzy brakujące | **tworzy** — nieznane walory (wiersz `ok` bez `asset_id`) są tworzone przy zatwierdzeniu przez `AssetService.get_or_create_by_ticker`; klasa waloru pochodzi z kolumny Category pliku (XTB) lub domyślnie "Stock"; waluta z notowań providera, fallback = waluta bazowa portfela |
+| Walory nieznane w bazie | zatwierdzenie tworzy brakujące | **tworzy** — XTB i wiersze bez ISIN identyfikowane tickerem mogą utworzyć walor przy zatwierdzeniu przez `AssetService.get_or_create_by_ticker`; BOŚ identyfikuje po ISIN i nieznany ISIN pozostaje `unrecognized` |
 | Ręczne poprawki wierszy (`import_override`) | tabela nadpisań | brak — rozwiązanie nie tworzy asset zaczyna się od ponownego wczytania pliku (podgląd i import klasyfikują wiersze od nowa) |
 | Kolumny operacji | `operation_day`, `sequence`, `currency_id` | tylko `external_ref`, `import_batch_id`, `edited_at` ([ADR-0020](../adr/0020-plaski-model-operacji.md)); reszta poza zakresem |
 | Typy operacji | — | nowe `interest`, `fee` (odsetki i podatek od odsetek nie są depozytem ani dywidendą) |

@@ -58,7 +58,7 @@ def dedup_key(row: ParsedRow) -> str:
     reliable id: when, which asset, how much, what kind."""
     parts = (
         row.operation_date.isoformat(),
-        row.ticker or "",
+        row.isin or row.ticker or "",
         _plain(row.quantity),
         _plain(row.amount),
         row.operation_type,
@@ -83,6 +83,7 @@ def row_payload(row: ParsedRow) -> dict[str, Any]:
         "external_ref": row.external_ref,
         "asset_class": row.asset_class,
         "ratio": None if row.ratio is None else str(row.ratio),
+        "isin": row.isin,
     }
 
 

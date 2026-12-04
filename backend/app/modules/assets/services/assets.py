@@ -25,6 +25,7 @@ from app.modules.assets.constants import (
     QUOTE_TYPE_ASSET_TYPES,
     SOURCE_YAHOO,
 )
+from app.modules.assets.domain import normalize_isin
 from app.modules.assets.exceptions import (
     AssetAlreadyExistsError,
     AssetArchivedError,
@@ -158,6 +159,13 @@ class AssetService:
     def find_by_ticker(self, ticker: str) -> Asset | None:
         """Look up by ticker, normalized the same way as on create."""
         return self._repo.find_by_ticker(self._normalize_ticker(ticker))
+
+    def find_by_isin(self, isin: str) -> Asset | None:
+        """Look up by a valid, normalized ISIN."""
+        normalized_isin = normalize_isin(isin)
+        if normalized_isin is None:
+            return None
+        return self._repo.find_by_isin(normalized_isin)
 
     def search_local_and_provider(self, query: str) -> AssetSearchResponse:
         """Up to `LOCAL_SEARCH_LIMIT` local matches plus provider hits whose
