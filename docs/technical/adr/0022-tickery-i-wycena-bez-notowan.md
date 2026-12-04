@@ -14,7 +14,7 @@ Wykres portfela (`GET /portfolios/portfolio-vectors`) nie może przestać dział
 
 - Import tworzy aktywa po tickerze z pliku: `app_ticker` obcina sufiks giełdy (`PL` → `.WA`, `US` → bez sufiksu, `DE` → `.DE`), a `get_or_create_by_ticker` szuka aktywa po tym tickerze lub tworzy nowe (`portfolios/services/import_mapping.py`, `portfolios/services/imports.py`).
 - Sufiks `UK` nie jest w mapowaniu, więc walory `.UK` (np. `XNAS.UK`) trafiają do bazy z sufiksem `.UK`.
-- Yahoo używa innych symboli dla części walorów. Potwierdzone aliasy dla `.UK` to `CNDX.UK` → `CNDX.L`, `CSPX.UK` → `CSPX.L`, `XNAS.UK` → `XNAS.L`, `DTLA.UK` → `DTLA.L` i `ICOM.UK` → `ICOM.L`. `SMSN.UK` nie ma aliasu, ponieważ dane pod `.L` były niespójne. Część walorów nie ma notowań wcale (`01C.WA`, `CCC.WA`, `IGN.WA`, `LTS.WA`, `PGN.WA`).
+- Yahoo używa innych symboli dla części walorów. Potwierdzone aliasy to `ETFBS80T.WA` → `ETFBS80TR.WA` (brakujące `R`; [ticker GPW](https://www.gpw.pl/etf?isin=PLBSWTR00014)) i `BETAM40T.WA` → `ETFBM40TR.WA` ([ticker GPW](https://www.gpw.pl/etf?isin=PLBETF400025)); dla `.UK`: `CNDX.UK` → `CNDX.L`, `CSPX.UK` → `CSPX.L`, `XNAS.UK` → `XNAS.L`, `DTLA.UK` → `DTLA.L` i `ICOM.UK` → `ICOM.L`. `SMSN.UK` nie ma aliasu, ponieważ dane pod `.L` były niespójne. Część walorów nie ma notowań wcale (`01C.WA`, `CCC.WA`, `IGN.WA`, `LTS.WA`, `PGN.WA`).
 - Przed tą decyzją wykres padał z 502 `PRICE_DATA_MISSING` już wtedy, gdy walor sprzedany w 2021 roku nie miał notowań, bo wycena pobierała ceny każdego waloru z historii portfela, także wyzerowanego przed zakresem.
 - ADR-0015 (Accepted) wymaga, by wycena czytała ceny z `assets_price` / `assets_fx_rate` i nie robiła sieci w żądaniu. Obecny kod nadal pobiera historię od dostawcy w trakcie żądania.
 

@@ -123,6 +123,8 @@ def test_fetch_quote_of_unknown_symbol_is_none(provider: YahooFinanceProvider) -
 @pytest.mark.parametrize(
     ("ticker", "yahoo_ticker"),
     [
+        ("ETFBS80T.WA", "ETFBS80TR.WA"),
+        ("BETAM40T.WA", "ETFBM40TR.WA"),
         ("CNDX.UK", "CNDX.L"),
         ("CSPX.UK", "CSPX.L"),
         ("XNAS.UK", "XNAS.L"),
@@ -278,20 +280,28 @@ def test_fetch_close_history_without_closes_is_empty(
     )
 
 
+@pytest.mark.parametrize(
+    ("ticker", "yahoo_ticker"),
+    [
+        ("CSPX.UK", "CSPX.L"),
+        ("ETFBS80T.WA", "ETFBS80TR.WA"),
+        ("BETAM40T.WA", "ETFBM40TR.WA"),
+    ],
+)
 def test_fetch_close_history_uses_alias_when_original_has_no_closes(
-    provider: YahooFinanceProvider,
+    provider: YahooFinanceProvider, ticker: str, yahoo_ticker: str
 ) -> None:
     FakeTicker.history_frames = {
-        "CSPX.UK": pd.DataFrame(),
-        "CSPX.L": pd.DataFrame(
+        ticker: pd.DataFrame(),
+        yahoo_ticker: pd.DataFrame(
             {"Close": [799.86]}, index=pd.DatetimeIndex(["2026-01-05"])
         ),
     }
 
-    closes = provider.fetch_close_history("CSPX.UK", date(2026, 1, 5), date(2026, 1, 6))
+    closes = provider.fetch_close_history(ticker, date(2026, 1, 5), date(2026, 1, 6))
 
     assert closes == {date(2026, 1, 5): Decimal("799.86")}
-    assert FakeTicker.requested == ["CSPX.UK", "CSPX.L"]
+    assert FakeTicker.requested == [ticker, yahoo_ticker]
 
 
 def test_fetch_close_history_wraps_library_errors(
@@ -460,18 +470,29 @@ def test_fetch_prices_is_one_download_taking_each_tickers_last_close(
     assert prices == {"AAPL": Decimal("190.5"), "CDR.WA": Decimal("251.5")}
 
 
+@pytest.mark.parametrize(
+    ("ticker", "yahoo_ticker"),
+    [
+        ("CNDX.UK", "CNDX.L"),
+        ("ETFBS80T.WA", "ETFBS80TR.WA"),
+        ("BETAM40T.WA", "ETFBM40TR.WA"),
+    ],
+)
 def test_fetch_prices_uses_alias_when_original_has_no_close(
-    provider: YahooFinanceProvider, download: FakeDownload
+    provider: YahooFinanceProvider,
+    download: FakeDownload,
+    ticker: str,
+    yahoo_ticker: str,
 ) -> None:
     download.frames = [
-        _download_frame({"CNDX.UK": []}),
-        _download_frame({"CNDX.L": [1589.2]}),
+        _download_frame({ticker: []}),
+        _download_frame({yahoo_ticker: [1589.2]}),
     ]
 
-    prices = provider.fetch_prices(["CNDX.UK"])
+    prices = provider.fetch_prices([ticker])
 
-    assert download.calls == [["CNDX.UK"], ["CNDX.L"]]
-    assert prices == {"CNDX.UK": Decimal("1589.2")}
+    assert download.calls == [[ticker], [yahoo_ticker]]
+    assert prices == {ticker: Decimal("1589.2")}
 
 
 def test_fetch_prices_does_not_use_alias_when_original_has_a_close(

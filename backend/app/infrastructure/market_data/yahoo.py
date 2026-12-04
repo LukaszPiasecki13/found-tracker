@@ -26,6 +26,8 @@ HISTORY_TTL_SECONDS = 6 * 60 * 60
 # not to trip Yahoo's rate limit.
 MAX_CONCURRENT_REQUESTS = 6
 YAHOO_TICKER_ALIASES = {
+    "ETFBS80T.WA": "ETFBS80TR.WA",
+    "BETAM40T.WA": "ETFBM40TR.WA",
     "CNDX.UK": "CNDX.L",
     "CSPX.UK": "CSPX.L",
     "XNAS.UK": "XNAS.L",
