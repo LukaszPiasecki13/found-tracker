@@ -19,6 +19,14 @@ from app.core.import_parser import (
     ParseIssue,
     ParseResult,
 )
+from app.infrastructure.import_parsers.bos_currency import (
+    BASE_CURRENCY,
+    Conversion,
+    ExchangeResult,
+    ForeignCash,
+    ForeignRow,
+    value_foreign_cash,
+)
 
 # The export names no exchange, so each listed ticker gets the suffix its Yahoo
 # symbol needs (verified for every instrument in the example file). Other tickers,
@@ -36,9 +44,9 @@ _EXCHANGE_BY_TICKER: dict[str, str] = {
 }
 
 
-_BASE_CURRENCY = "PLN"
-# "Wymiana waluty PLN/USD 3.6118": the account's own conversion, PLN per one unit.
-_PLN_EXCHANGE = re.compile(r"^Wymiana waluty PLN/([A-Z]{3}) ([\d,.]+)$")
+_BASE_CURRENCY = BASE_CURRENCY
+# "Wymiana waluty PLN/USD 3.6118": one conversion, listed as two rows (one per leg).
+_EXCHANGE_TITLE = re.compile(r"^Wymiana waluty\s+[A-Z]+/[A-Z]+\s+[\d,.]+$")
 _GROSZ = Decimal("0.01")
 _LEGACY_COLUMNS = {
     "Data",
@@ -169,9 +177,13 @@ class BosParser(ImportParser):
                     }
                 raw_rows.append(row)
 
-        # Find and mark currency exchange pairs to skip
-        skip_indices = self._find_and_skip_currency_exchanges(raw_rows)
-        rates = self._pln_rates(raw_rows)
+        # A conversion is two rows and no operation; together they price the
+        # foreign cash of every other row (see `bos_currency`).
+        conversions = self._currency_exchanges(raw_rows)
+        skip_indices = {
+            index for pair in conversions for index in (pair.row_out, pair.row_in)
+        } | self._empty_exchanges(raw_rows)
+        foreign = self._value_foreign_cash(raw_rows, conversions, skip_indices)
 
         # Process rows
         parsed_rows: list[ParsedRow] = []
@@ -189,16 +201,21 @@ class BosParser(ImportParser):
                 parsed_rows,
                 issues,
                 open_positions,
-                rates,
+                foreign.pln_amounts.get(idx),
                 tickerless=raw_row.get("_history_export") == "true",
             )
+        parsed_rows.extend(
+            self._exchange_result_row(result) for result in foreign.exchange_results
+        )
 
         # Generate stable external_refs for rows without natural ID
         parsed_rows = self._stable_refs(parsed_rows)
 
         # Build expectations
         expectations = ImportExpectations(
-            open_positions=open_positions,
+            # A history export names no ticker on a trade: it says nothing
+            # about what is held, which is not "nothing is held".
+            open_positions=open_positions or None,
             cash_total=None,
             closed_profit=None,
         )
@@ -252,62 +269,113 @@ class BosParser(ImportParser):
         return None
 
     @staticmethod
-    def _extract_fx_rate(title: str) -> Decimal | None:
-        """Extract exchange rate from currency exchange title.
+    def _title(row: dict[str, str]) -> str:
+        return row.get("Tytuł operacji", "").strip()
 
-        Example: 'Wymiana waluty PLN/EUR 4.5675'
-        Returns the rate as Decimal or None if not found.
-        """
-        match = re.search(r"([\d,.]+)$", title.strip())
-        if match:
-            rate_str = match.group(1).replace(",", ".")
-            try:
-                return Decimal(rate_str)
-            except InvalidOperation:
-                return None
-        return None
-
-    def _find_and_skip_currency_exchanges(self, rows: list[dict[str, str]]) -> set[int]:
-        """Find pairs of currency exchange rows and return indices to skip.
-
-        Currency exchange rows have title matching 'Wymiana waluty X/Y {rate}'.
-        Pairs are identified by same date and matching title pattern.
-        Unpaired (odd) exchange row becomes a ParseIssue instead of being skipped.
-
-        Returns set of row indices (in raw_rows) to completely skip.
-        """
-        skip_indices: set[int] = set()
-        matched_pairs: set[int] = set()
-
-        exchange_pattern = r"^Wymiana waluty\s+[A-Z]+/[A-Z]+\s+[\d,.]+$"
-
+    @classmethod
+    def _currency_exchanges(cls, rows: list[dict[str, str]]) -> list[Conversion]:
+        """The conversions of the file: two rows of one day and title, in different
+        currencies, one leaving (negative) and one arriving (positive). An exchange
+        row without such a partner is no conversion: it is reported as unrecognized
+        when the rows are processed."""
+        conversions: list[Conversion] = []
+        taken: set[int] = set()
         for i, row in enumerate(rows):
-            if i in matched_pairs:
+            if i in taken or not _EXCHANGE_TITLE.match(cls._title(row)):
                 continue
-
-            title = row.get("Tytuł operacji", "").strip()
-            if not re.match(exchange_pattern, title):
-                continue
-
-            # Found first exchange, look for second with same date and title
-            date1 = row.get("Data", "").strip()
             for j in range(i + 1, len(rows)):
-                if j in matched_pairs:
+                if j in taken:
                     continue
-                row2 = rows[j]
-                title2 = row2.get("Tytuł operacji", "").strip()
-                date2 = row2.get("Data", "").strip()
-
-                # Check if same date and same title
-                if date1 == date2 and title == title2:
-                    # Found a pair, mark both to skip
-                    skip_indices.add(i)
-                    skip_indices.add(j)
-                    matched_pairs.add(i)
-                    matched_pairs.add(j)
+                conversion = cls._conversion_of(i, row, j, rows[j])
+                if conversion is not None:
+                    conversions.append(conversion)
+                    taken.update((i, j))
                     break
+        return conversions
 
-        return skip_indices
+    @classmethod
+    def _empty_exchanges(cls, rows: list[dict[str, str]]) -> set[int]:
+        """Exchange rows of nothing: no leg to pair and nothing to book."""
+        return {
+            index
+            for index, row in enumerate(rows)
+            if _EXCHANGE_TITLE.match(cls._title(row))
+            and cls._parse_amount(row.get("Wartość", "").strip()) == 0
+        }
+
+    @classmethod
+    def _conversion_of(
+        cls, i: int, first: dict[str, str], j: int, second: dict[str, str]
+    ) -> Conversion | None:
+        """The conversion the two rows make, `None` when they are not its legs."""
+        date = first.get("Data", "").strip()
+        if (
+            cls._title(first) != cls._title(second)
+            or date != second.get("Data", "").strip()
+        ):
+            return None
+        day = cls._parse_date(date)
+        amount_first = cls._parse_amount(first.get("Wartość", "").strip())
+        amount_second = cls._parse_amount(second.get("Wartość", "").strip())
+        currency_first = first.get("Waluta", "").strip()
+        currency_second = second.get("Waluta", "").strip()
+        if (
+            day is None
+            or amount_first is None
+            or amount_second is None
+            or currency_first == currency_second
+            or amount_first * amount_second >= 0
+        ):
+            return None
+        out_leg, in_leg = sorted(
+            [(i, currency_first, amount_first), (j, currency_second, amount_second)],
+            key=lambda leg: leg[2],
+        )
+        return Conversion(
+            row_out=out_leg[0],
+            row_in=in_leg[0],
+            day=day,
+            currency_out=out_leg[1],
+            amount_out=-out_leg[2],
+            currency_in=in_leg[1],
+            amount_in=in_leg[2],
+        )
+
+    @classmethod
+    def _value_foreign_cash(
+        cls,
+        rows: list[dict[str, str]],
+        conversions: list[Conversion],
+        conversion_rows: set[int],
+    ) -> ForeignCash:
+        """The PLN value of every row in a foreign currency, from the conversions."""
+        foreign: list[ForeignRow] = []
+        for index, row in enumerate(rows):
+            currency = row.get("Waluta", "").strip()
+            if (
+                currency == _BASE_CURRENCY
+                or index in conversion_rows
+                or _EXCHANGE_TITLE.match(cls._title(row))
+            ):
+                continue
+            day = cls._parse_date(row.get("Data", "").strip())
+            amount = cls._parse_amount(row.get("Wartość", "").strip())
+            if day is not None and amount is not None:
+                foreign.append(ForeignRow(index, day, currency, amount))
+        return value_foreign_cash(conversions, foreign)
+
+    @staticmethod
+    def _exchange_result_row(result: ExchangeResult) -> ParsedRow:
+        """What a conversion into PLN brought above (income) or below (cost) the PLN
+        the foreign cash had cost, as a cash row without an asset."""
+        return ParsedRow(
+            row_number=result.row_index + 2,
+            operation_type="interest" if result.amount > 0 else "fee",
+            operation_date=result.day,
+            amount=abs(result.amount),
+            external_ref="",
+            notes=f"Exchange result {result.currency}/PLN",
+        )
 
     def _parse_operation(
         self,
@@ -384,43 +452,6 @@ class BosParser(ImportParser):
             raw={"title": title},
         )
 
-    @staticmethod
-    def _pln_rates(
-        raw_rows: list[dict[str, str]],
-    ) -> dict[str, list[tuple[datetime, Decimal]]]:
-        """The conversions the file itself applies: per currency, (day, PLN per one
-        unit) in date order, taken from its PLN exchange rows."""
-        rates: dict[str, list[tuple[datetime, Decimal]]] = {}
-        for row in raw_rows:
-            title = " ".join(row.get("Tytuł operacji", "").split())
-            match = _PLN_EXCHANGE.match(title)
-            currency = row.get("Waluta", "").strip()
-            if match is None or match.group(1) != currency:
-                continue
-            day = BosParser._parse_date(row.get("Data", "").strip())
-            rate = BosParser._parse_amount(match.group(2))
-            if day is None or rate is None or rate <= 0:
-                continue
-            rates.setdefault(currency, []).append((day, rate))
-        for entries in rates.values():
-            entries.sort(key=lambda entry: entry[0])
-        return rates
-
-    @staticmethod
-    def _rate_on(
-        rates: dict[str, list[tuple[datetime, Decimal]]],
-        currency: str,
-        day: datetime,
-    ) -> Decimal | None:
-        """PLN per one unit of `currency` on `day`: the file's latest conversion on
-        or before that day, else its first one after it; `None` when the file has no
-        conversion for the currency."""
-        entries = rates.get(currency)
-        if not entries:
-            return None
-        earlier = [rate for when, rate in entries if when <= day]
-        return earlier[-1] if earlier else entries[0][1]
-
     def _process_data_row(
         self,
         raw_row: dict[str, str],
@@ -428,11 +459,13 @@ class BosParser(ImportParser):
         parsed_rows: list[ParsedRow],
         issues: list[ParseIssue],
         open_positions: dict[str, Decimal],
-        rates: dict[str, list[tuple[datetime, Decimal]]],
+        pln_amount: Decimal | None,
         *,
         tickerless: bool = False,
     ) -> None:
-        """Process a single CSV row; update parsed_rows, issues, and positions."""
+        """Process a single CSV row; update parsed_rows, issues, and positions.
+        `pln_amount` is the row's amount in PLN when it is in a foreign currency
+        (`None`: the file gives no rate to value it)."""
         # Parse date
         date_str = raw_row.get("Data", "").strip()
         operation_date = self._parse_date(date_str)
@@ -460,10 +493,11 @@ class BosParser(ImportParser):
             return
 
         currency = raw_row.get("Waluta", "").strip()
-        if currency != _BASE_CURRENCY:
+        title = self._title(raw_row)
+        # An exchange row that got here has no partner: `_parse_operation` reports it.
+        if currency != _BASE_CURRENCY and not _EXCHANGE_TITLE.match(title):
             # The amount is in the row's currency (USD, EUR); the portfolio books PLN.
-            rate = self._rate_on(rates, currency, operation_date)
-            if rate is None:
+            if pln_amount is None:
                 issues.append(
                     ParseIssue(
                         row_number=row_number,
@@ -472,8 +506,7 @@ class BosParser(ImportParser):
                     )
                 )
                 return
-            amount = (amount * rate).quantize(_GROSZ)
-        title = raw_row.get("Tytuł operacji", "").strip()
+            amount = pln_amount
 
         # Try to match operation type
         result = self._parse_operation(

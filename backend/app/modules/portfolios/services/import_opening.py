@@ -25,6 +25,7 @@ from app.modules.portfolios.domain import (
 from app.modules.portfolios.models import ImportRow, Operation
 from app.modules.portfolios.services.import_mapping import (
     app_ticker,
+    order_rows_for_replay,
     preview_drafts,
     pseudo_asset_ids,
 )
@@ -224,9 +225,11 @@ def apply_start_date(
     owner_id: int,
     start_date: date,
     rows: list[ImportRow],
+    parser_id: str,
 ) -> list[ImportRow]:
     """Skip every row of the file dated before the start and return the rows
-    that open the portfolio instead (none when nothing came before it).
+    that open the portfolio instead (none when nothing came before it). The history
+    is replayed in the order its source needs (`order_rows_for_replay`).
 
     `rows` are the rows the parser read - not the ones it could not read, which
     carry no date and keep blocking the commit. Only the `ok` ones feed the
@@ -236,7 +239,9 @@ def apply_start_date(
     before = [row for row in rows if _before(row, start_date)]
     if not before:
         return []
-    usable = [row for row in before if row.row_status == ImportRowStatus.OK]
+    usable = order_rows_for_replay(
+        (row for row in before if row.row_status == ImportRowStatus.OK), parser_id
+    )
     pseudo_ids = pseudo_asset_ids(usable)
     balance = opening_balance(state_of(operations, usable, pseudo_ids))
     sources: dict[int, ImportRow] = {}

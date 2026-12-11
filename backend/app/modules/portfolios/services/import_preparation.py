@@ -88,7 +88,12 @@ class ImportPreparer:
             []
             if start_date is None
             else apply_start_date(
-                self._operations, portfolio_id, owner_id, start_date, file_rows
+                self._operations,
+                portfolio_id,
+                owner_id,
+                start_date,
+                file_rows,
+                parser.parser_id,
             )
         )
         rows = sorted(
@@ -183,7 +188,9 @@ class ImportPreparer:
         # recorded (ADR-0018 §3.4), or the unique index on `external_ref` refuses
         # the whole commit.
         seen: set[str] = set()
-        ticker_isins: dict[str, str | None] = {}
+        # The ISIN each new ticker was first seen with. A row without an ISIN (a
+        # dividend names only the ticker) neither sets nor contradicts it.
+        ticker_isins: dict[str, str] = {}
         rows = []
         for parsed in result.rows:
             row = self._classified(parsed, existing)
@@ -193,15 +200,13 @@ class ImportPreparer:
                 row.asset_id = None
             if row.row_status == ImportRowStatus.OK:
                 seen.add(parsed.external_ref)
-                if row.asset_id is None and parsed.ticker:
+                if row.asset_id is None and parsed.ticker and parsed.isin:
                     ticker = app_ticker(parsed.ticker, parsed.exchange_hint)
-                    if ticker in ticker_isins and ticker_isins[ticker] != parsed.isin:
+                    if ticker_isins.setdefault(ticker, parsed.isin) != parsed.isin:
                         row.row_status = ImportRowStatus.UNRECOGNIZED.value
                         row.message = (
                             f"Ticker '{ticker}' maps to multiple ISINs in this file"
                         )
-                    else:
-                        ticker_isins[ticker] = parsed.isin
             rows.append(row)
         unreadable = [
             ImportRow(
@@ -352,16 +357,16 @@ class ImportPreparer:
 
 def _expectations_payload(result: ParseResult) -> dict[str, Any]:
     expectations = result.expectations
-    return {
-        "expectations": {
-            "open_positions": {
-                ticker: str(quantity)
-                for ticker, quantity in expectations.open_positions.items()
-            },
-            "cash_total": _text(expectations.cash_total),
-            "closed_profit": _text(expectations.closed_profit),
-        }
+    payload: dict[str, Any] = {
+        "cash_total": _text(expectations.cash_total),
+        "closed_profit": _text(expectations.closed_profit),
     }
+    if expectations.open_positions is not None:
+        payload["open_positions"] = {
+            ticker: str(quantity)
+            for ticker, quantity in expectations.open_positions.items()
+        }
+    return {"expectations": payload}
 
 
 def _asset_class_name(asset_type: str) -> str:

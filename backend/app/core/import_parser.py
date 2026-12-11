@@ -83,12 +83,13 @@ class ImportExpectations:
     """What the file says the account looks like - the data to verify the
     imported operations against (reconciliation report).
 
-    `open_positions` maps the source's tickers to held quantity, `cash_total`
-    is the sum of all cash operations, `closed_profit` the source's realised
-    profit (informational).
+    `open_positions` maps the source's tickers to held quantity (an empty map
+    says nothing is held, `None` that the file does not say - a history
+    without tickers), `cash_total` is the sum of all cash operations,
+    `closed_profit` the source's realised profit (informational).
     """
 
-    open_positions: dict[str, Decimal] = field(default_factory=dict)
+    open_positions: dict[str, Decimal] | None = field(default_factory=dict)
     cash_total: Decimal | None = None
     closed_profit: Decimal | None = None
 

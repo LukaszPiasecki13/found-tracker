@@ -234,7 +234,12 @@ class ImportService:
         ticker and creates it if needed, using the asset_class from the payload
         or defaulting to "Stock". Raises ImportUnresolvedRowsError if a required
         asset is already archived."""
-        ok_rows = [r for r in rows if r.row_status == ImportRowStatus.OK]
+        # The rows that carry an ISIN go first: a dividend names only the ticker,
+        # and it must not be the one that creates the asset without its ISIN.
+        ok_rows = sorted(
+            (r for r in rows if r.row_status == ImportRowStatus.OK),
+            key=lambda r: r.payload.get("isin") is None,
+        )
         ticker_cache: dict[str, tuple[int, str | None]] = {}
         failed_rows: list[int] = []
         for row in ok_rows:
@@ -281,12 +286,13 @@ class ImportService:
                     ticker_cache[app_tick] = (asset.id, isin)
             if app_tick in ticker_cache:
                 asset_id, cached_isin = ticker_cache[app_tick]
-                if cached_isin != isin:
+                # A row without an ISIN does not contradict the ticker's ISIN.
+                if None not in (cached_isin, isin) and cached_isin != isin:
                     failed_rows.append(row.row_number)
                 else:
                     row.asset_id = asset_id
         if failed_rows:
-            raise ImportUnresolvedRowsError(failed_rows)
+            raise ImportUnresolvedRowsError(sorted(failed_rows))
 
     # --- Read model ---
 

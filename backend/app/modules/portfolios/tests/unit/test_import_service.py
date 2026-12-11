@@ -546,6 +546,24 @@ def test_preview_carries_the_report_of_the_file(
     assert [d.row_number for d in operations.preview_state.call_args.args[2]] == [1]
 
 
+def test_preview_does_not_flag_positions_when_the_file_does_not_list_them(
+    service: ImportService, parser: FakeParser, operations: MagicMock
+) -> None:
+    """None is "the file does not say" (a history without tickers), unlike {}."""
+    parser.result = ParseResult(
+        rows=[_row(1)], expectations=ImportExpectations(open_positions=None)
+    )
+    held = SimpleNamespace(asset_id=7, quantity=D("5"))
+    operations.preview_state.return_value = LedgerState(
+        cash_balance=D("100"), positions=[held]
+    )
+
+    report = _preview(service).reconciliation
+
+    assert report.matched
+    assert report.differences == []
+
+
 def test_preview_says_when_the_file_was_imported_before(
     service: ImportService, parser: FakeParser, import_repo: MagicMock
 ) -> None:
@@ -931,6 +949,42 @@ def test_bos_does_not_preview_two_isins_as_one_new_ticker(
 
     assert [row.row_status for row in rows] == ["ok", "unrecognized"]
     assert "maps to multiple ISINs" in rows[1].message
+
+
+def test_bos_dividend_without_isin_is_not_a_second_isin_of_its_ticker(
+    import_repo: MagicMock,
+    operations: MagicMock,
+    assets: MagicMock,
+    portfolios: MagicMock,
+    parser: FakeParser,
+) -> None:
+    """A BOŚ dividend names only the ticker, the trades of the same share carry
+    the ISIN: into an empty database both must still import (the asset is new)."""
+    parser.parser_id = "bos"
+    query = SecurityReferenceQuery("US67066G1040", "USD")
+    listing = SecurityListing("NVDA", "NVIDIA Corporation", "UW", "Common Stock")
+    provider = FakeSecurityReferenceProvider({query: (listing,)})
+    parser.result = ParseResult(
+        rows=[
+            # The export lists the newest operation first: dividends on both sides.
+            _row(1, "dividend", ticker="NVDA", exchange_hint=None, amount=D("5")),
+            _buy(
+                2,
+                ticker=None,
+                exchange_hint=None,
+                isin=query.isin,
+                price_currency="USD",
+            ),
+            _row(3, "dividend", ticker="NVDA", exchange_hint=None, amount=D("5")),
+        ]
+    )
+    service = ImportService(
+        import_repo, operations, assets, portfolios, [parser], provider
+    )
+
+    rows = _preview(service).rows
+
+    assert [row.row_status for row in rows] == ["ok", "ok", "ok"]
 
 
 def test_confirm_creates_the_resolved_asset_with_broker_currency_and_isin(
@@ -1547,6 +1601,27 @@ def test_rows_before_the_start_are_skipped_with_a_reason(
     assert rows[-1].asset_id == DNP.id
 
 
+def test_a_bos_history_before_the_start_is_replayed_oldest_first(
+    service: ImportService, parser: FakeParser, started: OperationService
+) -> None:
+    """The export lists the newest operation first, so within a day the purchase
+    stands above the deposit that paid for it; the opening balance must replay
+    them the way the ledger does, not in file order."""
+    parser.parser_id = "bos"
+    parser.result = ParseResult(
+        rows=[
+            _buy(1, operation_date=_day(6)),
+            _row(2, "deposit", operation_date=_day(6), amount=D("1000")),
+        ]
+    )
+
+    response = _preview(service)
+
+    assert _statuses(response) == {-2: "ok", -1: "ok", 1: "skip", 2: "skip"}
+    rows = _rows(response)
+    assert D(rows[-2].payload["amount"]) == D("1000")
+
+
 def test_opening_rows_precede_the_file_rows_in_the_drafts(
     service: ImportService,
     parser: FakeParser,
@@ -1872,3 +1947,63 @@ def test_bos_import_replays_same_day_rows_in_reverse_source_order(
 
     drafts = operations.record_many_core.call_args.args[0]
     assert [draft.row_number for draft in drafts] == [115, 114, 111]
+
+
+def test_confirm_gives_a_dividend_without_isin_the_asset_its_trades_create(
+    import_repo: MagicMock,
+    operations: MagicMock,
+    assets: MagicMock,
+    portfolios: MagicMock,
+    parser: FakeParser,
+) -> None:
+    """The preview accepts a BOŚ dividend that names only the ticker; the commit
+    must too, and book it on the asset the trades of that ticker create."""
+    import_repo.find_by_sha256.return_value = None
+
+    def create(**values: Any) -> SimpleNamespace:
+        batch = _create_batch(**values)
+        import_repo.get_owned.return_value = batch
+        return batch
+
+    import_repo.create.side_effect = create
+    import_repo.update.side_effect = lambda entity: entity
+    parser.parser_id = "bos"
+    query = SecurityReferenceQuery("US67066G1040", "USD")
+    provider = FakeSecurityReferenceProvider(
+        {query: (SecurityListing("NVDA", "NVIDIA", "UW", "Common Stock"),)}
+    )
+    portfolios.get_owned.return_value = SimpleNamespace(
+        id=1, base_currency_id=3, start_date=None
+    )
+    assets.get_or_create_from_reference.return_value = SimpleNamespace(
+        id=88, archived_at=None
+    )
+    parser.result = ParseResult(
+        rows=[
+            # The dividend comes first: it must not create the asset without ISIN.
+            _row(1, "dividend", ticker="NVDA", exchange_hint=None, amount=D("5")),
+            _buy(
+                2,
+                ticker=None,
+                exchange_hint=None,
+                isin=query.isin,
+                price_currency=query.currency,
+            ),
+            _row(3, "dividend", ticker="NVDA", exchange_hint=None, amount=D("5")),
+        ]
+    )
+    operations.record_many_core.return_value = [
+        SimpleNamespace(id=101),
+        SimpleNamespace(id=102),
+        SimpleNamespace(id=103),
+    ]
+    service = ImportService(
+        import_repo, operations, assets, portfolios, [parser], provider
+    )
+
+    _upload(service)
+
+    assets.get_or_create_from_reference.assert_called_once()
+    assets.get_or_create_by_ticker.assert_not_called()
+    drafts = operations.record_many_core.call_args.args[0]
+    assert [draft.asset_id for draft in drafts] == [88, 88, 88]

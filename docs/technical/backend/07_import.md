@@ -1,7 +1,7 @@
 ---
 id: be-import
 status: current
-last_reviewed: 2026-12-03
+last_reviewed: 2026-12-11
 type: mixed
 scope: backend/import
 applies_to:
@@ -57,7 +57,7 @@ Wszystko jest scoped do właściciela; cudzy portfel lub paczka → 404. Metoda 
 
 **Statusy wiersza:** `ok` (do zapisania; nieznane walory identyfikowane tickerem będą utworzone przy zatwierdzeniu), `duplicate` (operacja z tym `external_ref` już jest w portfelu), `unrecognized` (nieznany typ, brak tickera i ISIN, nieznany/zarchiwizowany ISIN lub walor, wiersz nieczytelny dla parsera), `error` (zarezerwowany; dziś żaden wiersz go nie dostaje), `skip` (kwota 0 — nic do zapisania, albo wiersz sprzed daty startu Portfela, wtedy `payload.skip_reason = "before_start_date"`). Zatwierdzenie blokują tylko `unrecognized` i `error` (409 `IMPORT_UNRESOLVED_ROWS`); `duplicate` i `skip` są pomijane.
 
-**Saldo otwarcia ([ADR-0027](../adr/0027-saldo-otwarcia-i-data-startu-portfela.md)).** Gdy Portfel ma `start_date`, wiersze pliku sprzed północy tego dnia (Europe/Warsaw) są `skip`, a to, co po nich zostało (gotówka i otwarte partie FIFO), księguje się jako wiersze o ujemnych numerach: wpłata i zakup na partię, z `external_ref` `opening:<data>:…` i datą równą granicy. Gdy Portfel ma już takie operacje, wiersze otwarcia są `duplicate` albo `skip`, a różnicę wartości pokazuje komunikat pierwszego z nich; nic nie jest nadpisywane. Nieczytelny wiersz (`ParseIssue`) dalej blokuje zatwierdzenie.
+**Saldo otwarcia ([ADR-0027](../adr/0027-saldo-otwarcia-i-data-startu-portfela.md)).** Gdy Portfel ma `start_date`, wiersze pliku sprzed północy tego dnia (Europe/Warsaw) są `skip`, a to, co po nich zostało (gotówka i otwarte partie FIFO), księguje się jako wiersze o ujemnych numerach: wpłata i zakup na partię, z `external_ref` `opening:<data>:…` i datą równą granicy. Gdy Portfel ma już takie operacje, wiersze otwarcia są `duplicate` albo `skip`, a różnicę wartości pokazuje komunikat pierwszego z nich; nic nie jest nadpisywane. Nieczytelny wiersz (`ParseIssue`) dalej blokuje zatwierdzenie. Historia sprzed startu jest odtwarzana w kolejności księgi źródła (`order_rows_for_replay` z identyfikatorem parsera): eksport BOŚ zaczyna od najnowszych, więc w jednym dniu zakup stoi nad wpłatą, która go sfinansowała.
 
 **Transakcje (ADR-0001, ADR-0008):** `ImportService` trzyma `transaction()` swojego repozytorium i woła rdzenie bez commitu `OperationService.record_many_core` / `revert_import_batch_core`. Odrzucenie przez księgę (np. brak środków) → 400 `IMPORT_COMMIT_REJECTED` z numerem wiersza źródła; nic nie jest zapisane. Wyścig na unikalnym `external_ref` → 409 `CONCURRENT_CHANGE`.
 
@@ -93,11 +93,23 @@ Parser rozpoznaje starszy nagłówek i dwa warianty aktualnego:
 - aktualny bez waluty: `data;tytuł operacji;szczegóły;kwota` (data `YYYY-MM-DD`, kwoty traktowane jako PLN);
 - aktualny z walutą: `data;tytuł operacji;szczegóły;kwota;waluta` (data `YYYY-MM-DD`).
 
-Aktualny eksport jest dekodowany jako UTF-8 lub Windows-1250. Parser łączy tytuł ze szczegółami, aby odczytać opis operacji. W wariancie z kolumną `waluta` kwoty obce są przeliczane na PLN po kursach wymiany PLN obecnych w pliku; bez takiego kursu wiersz dostaje `ParseIssue`. Pary wymiany walut są pomijane. Kupno i sprzedaż zawierają w szczegółach ISIN, ilość, cenę i numer operacji, ale nie ticker; kwota jest księgowana jako wartość bezwzględna. Wiersze kupna/sprzedaży są dopasowywane wyłącznie po ISIN — brak waloru o takim ISIN (lub walor zarchiwizowany) daje `unrecognized` i blokuje zatwierdzenie przez `IMPORT_UNRESOLVED_ROWS`, bez zgadywania tickera ani tworzenia waloru. Wpłata `Przelew do DM BOŚ` nie wymaga waloru. Testy historii sprawdzają oba aktualne nagłówki; testy starszego formatu obejmują również sprzedaż, wypłatę, dywidendę i opłatę.
+Aktualny eksport jest dekodowany jako UTF-8 lub Windows-1250. Parser łączy tytuł ze szczegółami, aby odczytać opis operacji. Kupno i sprzedaż zawierają w szczegółach ISIN, ilość, cenę i numer operacji, ale nie ticker; kwota jest księgowana jako wartość bezwzględna. Wiersze kupna/sprzedaży są dopasowywane po ISIN: ISIN bez waloru w bazie rozpoznaje dostawca danych referencyjnych (OpenFIGI, `ImportPreparer._resolve_bos_rows`), a zatwierdzenie tworzy walor z tego wpisu; gdy dostawca nie da jednoznacznej odpowiedzi (lub walor jest zarchiwizowany), wiersz jest `unrecognized` i blokuje zatwierdzenie przez `IMPORT_UNRESOLVED_ROWS`. Dywidenda w pliku nazywa tylko ticker (bez ISIN): nie jest drugim ISIN-em tego tickera ani w podglądzie, ani przy zatwierdzeniu, a walor tworzą wiersze z ISIN. Wpłata `Przelew do DM BOŚ` nie wymaga waloru. Testy historii sprawdzają oba aktualne nagłówki; testy starszego formatu obejmują również sprzedaż, wypłatę, dywidendę i opłatę.
+
+**Gotówka walutowa** (wariant z kolumną `waluta`; kod: `import_parsers/bos_currency.py`). Salda obcych walut nie mają w portfelu osobnych kont (ADR-0003 biznesowy jest otwarty, §6), więc parser wycenia je w PLN, śledząc dla każdej waluty pulę (jednostki, koszt w PLN):
+
+- wymiana `PLN→X` dodaje jednostki po kwocie zapłaconej w PLN; `X→Y` przenosi koszt między pulami; wymiana nie jest operacją księgi — jej dwie nogi (ta sama data i tytuł, różne waluty, przeciwne znaki) są parowane i pomijane;
+- wydatek w walucie (kupno) zdejmuje jednostki po średnim koszcie puli, więc kwota kupna w PLN to rzeczywisty koszt pozyskania waluty; dopływ (sprzedaż, dywidenda) dodaje jednostki po kursie z pliku (ostatni znany z wymian do tego dnia, w razie braku najbliższy późniejszy, a bez żadnego — średni koszt puli);
+- wymiana `X→PLN` zamyka część puli; różnica między otrzymanym PLN a kosztem tych jednostek jest księgowana jako syntetyczny wiersz `interest` (zysk) lub `fee` (strata) z notatką `Exchange result {waluta}/PLN`;
+- kupno w walucie, której pula jest za mała, wycenia brakujące jednostki po kursie dnia z pliku, a bez niego — po średnim koszcie; waluta bez żadnego kursu w pliku daje `ParseIssue`;
+- w obrębie dnia wiersze i wymiany są odtwarzane w odwrotnej kolejności pliku (eksport zaczyna od najnowszych), tak jak odtwarza je księga (`order_rows_for_replay`); wymiana leży w pliku pod zakupem, który finansuje;
+- kwoty księguje się przez zaokrąglanie sumy narastającej, nie każdej z osobna, więc grosz zaokrąglenia nie kumuluje się w saldzie, którego księga nie przyjmie (opłata i wypłata nie mają tolerancji, zakup ma 0,50 PLN);
+- wymiana na zero (obie nogi `0,00`) jest pomijana bez zgłoszenia, wymiana bez drugiej nogi to `ParseIssue`.
+
+Gotówka portfela to więc PLN na rachunku plus obce salda po koszcie nabycia (pełne konta walutowe: [ADR-0003 biznesowy](../../business/adr/0003-gotowka-wielowalutowa.md), §6).
 
 ## 4. Raport zgodności
 
-`ParseResult.expectations`: suma gotówki (wiersz `Total` arkusza Cash Operations), otwarte pozycje (arkusz Open Positions: ticker → ilość) i zrealizowany zysk (informacyjnie). `ImportService` porównuje je ze stanem portfela: dla podglądu — takim, jaki byłby po zatwierdzeniu (`OperationService.preview_state`, nic nie jest zapisywane), dla `committed` — rzeczywistym. Różnice: `cash_balance` (tolerancja 0,01 na każdą transakcję — źródło zaokrągla kwoty do groszy) i `position:{ticker}` (tolerancja 1e-6; walor spoza pliku też jest różnicą). Gdy księga odrzuciłaby historię, raport niesie `ledger_error` zamiast porównania. Raport ma sens dla portfela, który zawiera tylko to, co jest w pliku.
+`ParseResult.expectations`: suma gotówki (wiersz `Total` arkusza Cash Operations), otwarte pozycje (arkusz Open Positions: ticker → ilość; pusta mapa znaczy „nic nie jest otwarte”, `None` — „plik tego nie mówi”, tak jak historia BOŚ bez tickerów, i wtedy pozycje nie są porównywane) i zrealizowany zysk (informacyjnie). `ImportService` porównuje je ze stanem portfela: dla podglądu — takim, jaki byłby po zatwierdzeniu (`OperationService.preview_state`, nic nie jest zapisywane), dla `committed` — rzeczywistym. Różnice: `cash_balance` (tolerancja 0,01 na każdą transakcję — źródło zaokrągla kwoty do groszy) i `position:{ticker}` (tolerancja 1e-6; walor spoza pliku też jest różnicą). Gdy księga odrzuciłaby historię, raport niesie `ledger_error` zamiast porównania. Raport ma sens dla portfela, który zawiera tylko to, co jest w pliku.
 
 ## 5. Kody błędów
 
@@ -117,12 +129,13 @@ Aktualny eksport jest dekodowany jako UTF-8 lub Windows-1250. Parser łączy tyt
 
 | Zagadnienie | ADR-0018 | Kod |
 |---|---|---|
-| Walory nieznane w bazie | zatwierdzenie tworzy brakujące | **tworzy** — XTB i wiersze bez ISIN identyfikowane tickerem mogą utworzyć walor przy zatwierdzeniu przez `AssetService.get_or_create_by_ticker`; BOŚ identyfikuje po ISIN i nieznany ISIN pozostaje `unrecognized` |
+| Walory nieznane w bazie | zatwierdzenie tworzy brakujące | **tworzy** — XTB i wiersze bez ISIN identyfikowane tickerem mogą utworzyć walor przy zatwierdzeniu przez `AssetService.get_or_create_by_ticker`; BOŚ identyfikuje po ISIN: nieznany ISIN rozpoznaje OpenFIGI i zatwierdzenie tworzy walor z tego wpisu (`AssetService.get_or_create_from_reference`), a bez jednoznacznej odpowiedzi wiersz pozostaje `unrecognized` |
 | Ręczne poprawki wierszy (`import_override`) | tabela nadpisań | brak — rozwiązanie nie tworzy asset zaczyna się od ponownego wczytania pliku (podgląd i import klasyfikują wiersze od nowa) |
 | Kolumny operacji | `operation_day`, `sequence`, `currency_id` | tylko `external_ref`, `import_batch_id`, `edited_at` ([ADR-0020](../adr/0020-plaski-model-operacji.md)); reszta poza zakresem |
 | Typy operacji | — | nowe `interest`, `fee` (odsetki i podatek od odsetek nie są depozytem ani dywidendą) |
 | Raport zgodności | — | dodany (§4); działa też dla podglądu (walory, które dopiero powstaną, mają w replayu ujemne id zastępcze) |
 | Fallback `dedup_key` | porównanie hasza | hasz jest zapisywany w wierszu, ale deduplikacja działa po `external_ref` (porównanie po haszu uznałoby dwie identyczne, legalne operacje za duplikat) |
 | Data startu Portfela | — | wiersze sprzed daty startu są pomijane, a historię zastępuje saldo otwarcia (`services/import_opening.py`, `domain/opening.py`); odstępstwa i ograniczenia: [ADR-0027](../adr/0027-saldo-otwarcia-i-data-startu-portfela.md) |
-| Frontend | — | brak UI importu; lista operacji nie zna typów `interest`/`fee` |
+| Gotówka w obcych walutach (BOŚ) | [ADR-0003 biznesowy](../../business/adr/0003-gotowka-wielowalutowa.md): saldo na (portfel, waluta), operacja wymiany | **nie ma kont walutowych** — księga trzyma jedno saldo PLN (`Portfolio.cash_balance`), a parser wycenia obce salda po koszcie nabycia (pule, §3) i księguje wynik wymiany `X→PLN` jako `interest`/`fee`. Rozwiązanie przejściowe: saldo PLN jest zgodne z rachunkiem tylko dla części w PLN, obca część jest wyceną kosztową |
+| Frontend | — | dialog importu (`components/dialogs/ImportDialog.tsx`) pokazuje podgląd z raportem zgodności i zatwierdza plik; lista operacji zna typy `interest` („Odsetki”) i `fee` („Opłata”) |
 | Migracja | `alembic revision --autogenerate` | do wygenerowania na lokalnej bazie (nie ma jej w tym środowisku) |

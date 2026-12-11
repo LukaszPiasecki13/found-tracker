@@ -5,7 +5,7 @@ from decimal import Decimal
 
 import pytest
 
-from app.core.import_parser import ImportParseError, ImportParser
+from app.core.import_parser import ImportParseError, ImportParser, ParseResult
 from app.infrastructure.import_parsers import BosParser
 
 D = Decimal
@@ -28,13 +28,43 @@ def _bos_history_csv(rows: list[str]) -> bytes:
     return "\n".join([header, *rows]).encode("windows-1250")
 
 
-def _pln_pair(day: str, currency: str, rate: str) -> list[str]:
-    """The two rows of one PLN -> `currency` conversion, as the export lists them."""
+def _pln_pair(day: str, currency: str, rate: str, units: str = "100") -> list[str]:
+    """The two rows of one PLN -> `currency` conversion of `units`, as the export
+    lists them: the PLN paid is `units` x `rate`."""
     title = f"Wymiana waluty PLN/{currency} {rate}"
+    paid = (D(units) * D(rate)).quantize(D("0.01"))
     return [
-        f"{day};IKE 111111;PLN;{title};-100",
-        f"{day};IKE 111111;{currency};{title};100",
+        f"{day};IKE 111111;PLN;{title};-{paid}",
+        f"{day};IKE 111111;{currency};{title};{units}",
     ]
+
+
+def _cross_pair(day: str, source: str, target: str, rate: str, out: str) -> list[str]:
+    """The two rows of one `source` -> `target` conversion that spends `out`."""
+    title = f"Wymiana waluty {source}/{target} {rate}"
+    received = (D(out) * D(rate)).quantize(D("0.01"))
+    return [
+        f"{day};IKE 111111;{source};{title};-{out}",
+        f"{day};IKE 111111;{target};{title};{received}",
+    ]
+
+
+def _usd_buy(day: str, usd: str, ref: str = "Z1") -> str:
+    """A purchase paid with `usd` dollars (quantity 1, price = the amount)."""
+    return (
+        f"{day};IKE 111111;USD;Rozliczenie transakcji kupna: "
+        f"Microsoft Corporation (US5949181045) MSFT 1.000000 x {usd} "
+        f"USD nr {ref};-{usd}"
+    )
+
+
+def _cash(result: ParseResult) -> Decimal:
+    """What the ledger's cash would be after the rows: the signed sum of their
+    amounts."""
+    sign = {"buy": -1, "withdrawal": -1, "fee": -1}
+    return sum(
+        (sign.get(row.operation_type, 1) * row.amount for row in result.rows), D(0)
+    )
 
 
 def test_parser_satisfies_the_port(parser: BosParser) -> None:
@@ -120,29 +150,8 @@ class TestWithdrawal:
         assert row.amount == D("50")
 
 
-# AC-04: Currency exchange pairs are skipped
+# AC-04: Currency exchange pairs are not operations (they price the foreign cash)
 class TestCurrencyExchanges:
-    def test_exchange_pair_becomes_one_operation_with_both_cash_legs(
-        self, parser: BosParser
-    ) -> None:
-        content = _bos_csv(
-            [
-                "10.10.2023;IKE 111111;PLN;Wymiana waluty PLN/EUR 4.5675;-100",
-                "10.10.2023;IKE 111111;EUR;Wymiana waluty PLN/EUR 4.5675;100",
-            ]
-        )
-
-        result = parser.parse(content)
-
-        assert result.issues == []
-        assert len(result.rows) == 1
-        row = result.rows[0]
-        assert row.operation_type == "currency_exchange"
-        assert row.amount == D("100")
-        assert row.cash_currency == "PLN"
-        assert row.counter_amount == D("100")
-        assert row.counter_currency == "EUR"
-
     def test_single_exchange_pair_is_skipped(self, parser: BosParser) -> None:
         content = _bos_csv(
             [
@@ -243,7 +252,7 @@ class TestBuy:
     ) -> None:
         content = (
             "data;tytuł operacji;szczegóły;kwota;waluta\n"
-            "2026-11-06;Wymiana waluty PLN/USD 4.0000;;-100,00;PLN\n"
+            "2026-11-06;Wymiana waluty PLN/USD 4.0000;;-1600,00;PLN\n"
             "2026-11-06;Wymiana waluty PLN/USD 4.0000;;400,00;USD\n"
             "2026-11-10;Rozliczenie transakcji kupna:;"
             "Przykładowa spółka (PLPZU0000011) 10 x 100.00 USD nr Z123;-1000,00;USD"
@@ -507,8 +516,9 @@ class TestOpenPositions:
         )
         result = parser.parse(content)
 
-        assert "PZU.PL" in result.expectations.open_positions
-        assert result.expectations.open_positions["PZU.PL"] == D("38")
+        held = result.expectations.open_positions
+        assert held is not None
+        assert held == {"PZU.PL": D("38")}
 
     def test_open_positions_with_sells(self, parser: BosParser) -> None:
         content = _bos_csv(
@@ -523,8 +533,25 @@ class TestOpenPositions:
         )
         result = parser.parse(content)
 
-        assert "PZU.PL" in result.expectations.open_positions
-        assert result.expectations.open_positions["PZU.PL"] == D("13")
+        held = result.expectations.open_positions
+        assert held is not None
+        assert held == {"PZU.PL": D("13")}
+
+    def test_history_export_says_nothing_about_open_positions(
+        self, parser: BosParser
+    ) -> None:
+        """Its trades carry an ISIN, not a ticker: an empty map would claim that
+        nothing is held and flag every position of the portfolio."""
+        content = (
+            "data;tytuł operacji;szczegóły;kwota;waluta\n"
+            "2026-11-10;Rozliczenie transakcji kupna:;"
+            "Przykładowa spółka (PLPZU0000011) 10 x 100.00 PLN nr Z123;-1000,00;PLN"
+        ).encode()
+
+        result = parser.parse(content)
+
+        assert [row.operation_type for row in result.rows] == ["buy"]
+        assert result.expectations.open_positions is None
 
     def test_cash_total_and_closed_profit_are_none(self, parser: BosParser) -> None:
         content = _bos_csv(["10.10.2023;IKE 111111;PLN;Przelew do DM BOŚ;100"])
@@ -713,3 +740,191 @@ class TestForeignCurrencyAmounts:
         result = parser.parse(content)
 
         assert result.rows[0].amount == D("100")
+
+
+# Foreign cash is a pool per currency: what the account's own conversions paid for
+# it, so the ledger's PLN balance stays the PLN held plus the foreign cash at cost.
+class TestForeignCashPools:
+    def test_a_purchase_costs_what_the_dollars_were_converted_for(
+        self, parser: BosParser
+    ) -> None:
+        content = _bos_csv(
+            [
+                *_pln_pair("10.01.2025", "USD", "4", units="1000"),
+                _usd_buy("11.01.2025", "500"),
+            ]
+        )
+
+        [buy] = parser.parse(content).rows
+
+        assert buy.amount == D("2000.00")
+
+    def test_purchases_use_the_average_cost_of_what_is_held(
+        self, parser: BosParser
+    ) -> None:
+        content = _bos_csv(
+            [
+                *_pln_pair("10.01.2025", "USD", "4"),
+                *_pln_pair("20.01.2025", "USD", "5"),
+                _usd_buy("21.01.2025", "150", "Z1"),
+                _usd_buy("22.01.2025", "50", "Z2"),
+            ]
+        )
+
+        result = parser.parse(content)
+
+        # 200 USD cost 900 PLN: 4.50 each, the last 50 take what is left.
+        assert [row.amount for row in result.rows] == [D("675.00"), D("225.00")]
+
+    def test_dollars_bought_with_euros_carry_the_cost_of_the_euros(
+        self, parser: BosParser
+    ) -> None:
+        content = _bos_csv(
+            [
+                *_pln_pair("10.01.2025", "EUR", "4.5", units="1000"),
+                *_cross_pair("11.01.2025", "EUR", "USD", "1.1", out="1000"),
+                *_pln_pair("12.01.2025", "USD", "3.6"),
+                _usd_buy("13.01.2025", "1100"),
+            ]
+        )
+
+        [buy] = parser.parse(content).rows
+
+        # 1100 USD from the euros (4500 PLN) and 100 USD for 360 PLN: 4860 PLN for
+        # 1200 USD. At the latest PLN/USD rate of the file (3.6) it would be 3960.
+        assert buy.amount == D("4455.00")
+
+    def test_an_exchange_of_nothing_is_skipped_not_reported(
+        self, parser: BosParser
+    ) -> None:
+        content = _bos_history_csv(
+            [
+                "2026-11-06;Wymiana waluty PLN/USD 4.0000;;0,00;PLN",
+                "2026-11-06;Wymiana waluty PLN/USD 4.0000;;0,00;USD",
+                "2026-11-06;Przelew do DM BOŚ;;100,00;PLN",
+            ]
+        )
+
+        result = parser.parse(content)
+
+        assert result.issues == []
+        assert [row.operation_type for row in result.rows] == ["deposit"]
+
+    def test_rounding_never_leaves_the_ledger_a_grosz_short_of_a_fee(
+        self, parser: BosParser
+    ) -> None:
+        """6 USD cost 10.00 PLN, so a dollar is 1.6667 PLN: six fees of a dollar,
+        each rounded on its own, would take 10.02 PLN from the 10.00 there are."""
+        content = _bos_csv(
+            [
+                "05.01.2025;IKE 111111;PLN;Przelew do DM BOŚ;10",
+                *_pln_pair("10.01.2025", "USD", "1.6667", units="6"),
+                *(
+                    f"{day}.01.2025;IKE 111111;USD;Opłata za transakcję (XNAS);-1"
+                    for day in range(11, 17)
+                ),
+            ]
+        )
+
+        result = parser.parse(content)
+
+        assert result.issues == []
+        cash = D(0)
+        for row in sorted(result.rows, key=lambda row: row.operation_date):
+            if row.operation_type == "fee":
+                assert cash >= row.amount  # the ledger refuses a fee beyond the cash
+                cash -= row.amount
+            else:
+                cash += row.amount
+        assert cash == D("0.00")
+
+    def test_the_cash_is_the_pln_held_plus_the_foreign_cash_at_cost(
+        self, parser: BosParser
+    ) -> None:
+        content = _bos_csv(
+            [
+                "05.01.2025;IKE 111111;PLN;Przelew do DM BOŚ;10000",
+                *_pln_pair("10.01.2025", "USD", "4", units="1000"),
+                _usd_buy("11.01.2025", "900"),
+                "12.01.2025;IKE 111111;USD;Wypłata dywidendy netto MSFT 85% USD;10",
+                "13.01.2025;IKE 111111;USD;Opłata za transakcję (XNAS);-1",
+            ]
+        )
+
+        result = parser.parse(content)
+
+        assert result.issues == []
+        # 6000 PLN are left and 109 USD that cost 4 PLN each.
+        assert _cash(result) == D("6436.00")
+
+    @pytest.mark.parametrize(
+        ("received", "operation_type", "cash"),
+        [("4100", "interest", "10100.00"), ("3900", "fee", "9900.00")],
+    )
+    def test_a_conversion_back_to_pln_books_the_exchange_result(
+        self,
+        parser: BosParser,
+        received: str,
+        operation_type: str,
+        cash: str,
+    ) -> None:
+        rate = D(received) / 1000
+        title = f"Wymiana waluty USD/PLN {rate}"
+        content = _bos_csv(
+            [
+                "05.01.2025;IKE 111111;PLN;Przelew do DM BOŚ;10000",
+                *_pln_pair("10.01.2025", "USD", "4", units="1000"),
+                f"20.01.2025;IKE 111111;USD;{title};-1000",
+                f"20.01.2025;IKE 111111;PLN;{title};{received}",
+            ]
+        )
+
+        result = parser.parse(content)
+
+        assert result.issues == []
+        assert [row.operation_type for row in result.rows] == [
+            "deposit",
+            operation_type,
+        ]
+        assert result.rows[1].amount == D("100.00")
+        assert result.rows[1].ticker is None
+        assert result.rows[1].external_ref.startswith("bos:syn:")
+        # The PLN the account holds after selling the dollars: 10000 - 4000 + received.
+        assert _cash(result) == D(cash)
+
+    def test_legs_of_two_same_day_conversions_pair_by_currency(
+        self, parser: BosParser
+    ) -> None:
+        title = "Wymiana waluty PLN/USD 4.0000"
+        content = _bos_csv(
+            [
+                f"10.01.2025;IKE 111111;PLN;{title};-400",
+                f"10.01.2025;IKE 111111;PLN;{title};-400",
+                f"10.01.2025;IKE 111111;USD;{title};100",
+                f"10.01.2025;IKE 111111;USD;{title};100",
+                _usd_buy("11.01.2025", "200"),
+            ]
+        )
+
+        result = parser.parse(content)
+
+        assert result.issues == []
+        [buy] = result.rows
+        assert buy.amount == D("800.00")
+
+    def test_income_in_a_currency_bought_only_through_euros_uses_its_cost(
+        self, parser: BosParser
+    ) -> None:
+        content = _bos_csv(
+            [
+                *_pln_pair("10.01.2025", "EUR", "4.5"),
+                *_cross_pair("11.01.2025", "EUR", "USD", "1.1", out="100"),
+                "12.01.2025;IKE 111111;USD;Wypłata dywidendy netto MSFT 85% USD;11",
+            ]
+        )
+
+        result = parser.parse(content)
+
+        assert result.issues == []
+        # The file never converts PLN to USD: 110 USD cost 450 PLN, 11 USD 45.
+        assert [row.amount for row in result.rows] == [D("45.00")]
