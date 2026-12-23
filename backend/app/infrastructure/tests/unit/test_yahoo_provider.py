@@ -6,6 +6,7 @@ from typing import Any, ClassVar
 
 import pandas as pd
 import pytest
+from yfinance.exceptions import YFRateLimitError
 
 from app.core.market_data import MarketDataUnavailableError
 from app.core.utils import utc_today
@@ -635,6 +636,42 @@ def test_fetch_close_histories_returns_each_ticker_and_raises_on_any_failure(
     FakeTicker.error = RuntimeError("rate limited")
     with pytest.raises(MarketDataUnavailableError):
         provider.fetch_close_histories(["AAPL"], date(2026, 1, 5), date(2026, 1, 6))
+
+
+def test_a_rate_limited_history_is_retried_after_a_pause(
+    provider: YahooFinanceProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pauses: list[float] = []
+    monkeypatch.setattr(yahoo, "sleep", pauses.append)
+    frame = pd.DataFrame({"Close": [101.1]}, index=pd.DatetimeIndex(["2026-01-05"]))
+    answers: list[Exception | pd.DataFrame] = [YFRateLimitError(), frame]
+
+    def history(self: FakeTicker, **kwargs: Any) -> pd.DataFrame:
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(FakeTicker, "history", history)
+
+    closes = provider.fetch_close_history("AAPL", date(2026, 1, 5), date(2026, 1, 6))
+
+    assert closes == {date(2026, 1, 5): Decimal("101.1")}
+    assert pauses == [yahoo.RATE_LIMIT_RETRY_DELAYS_SECONDS[0]]
+
+
+def test_a_history_rate_limit_that_persists_fails_after_the_retries(
+    provider: YahooFinanceProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pauses: list[float] = []
+    monkeypatch.setattr(yahoo, "sleep", pauses.append)
+    FakeTicker.error = YFRateLimitError()
+
+    with pytest.raises(MarketDataUnavailableError):
+        provider.fetch_close_history("AAPL", date(2026, 1, 5), date(2026, 1, 6))
+
+    assert pauses == list(yahoo.RATE_LIMIT_RETRY_DELAYS_SECONDS)
+    assert len(FakeTicker.requested) == len(pauses) + 1
 
 
 def test_an_empty_or_partial_download_is_not_remembered_as_no_price(

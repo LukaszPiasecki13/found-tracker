@@ -10,9 +10,11 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from time import sleep
 from typing import Any
 
 import yfinance as yf
+from yfinance.exceptions import YFRateLimitError
 
 from app.core.market_data import MarketDataUnavailableError, Quote
 from app.core.utils import utc_today
@@ -25,6 +27,10 @@ HISTORY_TTL_SECONDS = 6 * 60 * 60
 # Concurrent history requests: enough to overlap the network waits, few enough
 # not to trip Yahoo's rate limit.
 MAX_CONCURRENT_REQUESTS = 6
+# Pauses before each retry of a history request Yahoo refused with a rate limit
+# (shared hosting IPs hit it in bursts that pass within seconds); a limit that
+# outlasts them fails the request like any other provider error.
+RATE_LIMIT_RETRY_DELAYS_SECONDS = (2.0, 6.0)
 YAHOO_TICKER_ALIASES = {
     "ETFBS80T.WA": "ETFBS80TR.WA",
     "BETAM40T.WA": "ETFBM40TR.WA",
@@ -295,12 +301,8 @@ class YahooFinanceProvider:
                 # reaches today, not just `end`: a split after `end` still rescales the
                 # closes before it (DEC-02, ADR-0015), and the rows from `end` on are
                 # dropped below.
-                frame = yf.Ticker(symbol).history(
-                    start=start,
-                    end=max(end, utc_today() + timedelta(days=1)),
-                    interval="1d",
-                    auto_adjust=False,
-                    actions=True,
+                frame = self._history_frame(
+                    symbol, start, max(end, utc_today() + timedelta(days=1))
                 )
             except Exception as exc:
                 raise MarketDataUnavailableError(
@@ -310,6 +312,27 @@ class YahooFinanceProvider:
             if closes:
                 return closes
         return {}
+
+    @staticmethod
+    def _history_frame(symbol: str, start: date, end: date) -> Any:
+        """One `Ticker.history` call, repeated after a pause while Yahoo answers
+        with a rate limit (`RATE_LIMIT_RETRY_DELAYS_SECONDS`); other errors and the
+        last refusal propagate."""
+        delays = iter(RATE_LIMIT_RETRY_DELAYS_SECONDS)
+        while True:
+            try:
+                return yf.Ticker(symbol).history(
+                    start=start,
+                    end=end,
+                    interval="1d",
+                    auto_adjust=False,
+                    actions=True,
+                )
+            except YFRateLimitError:
+                delay = next(delays, None)
+                if delay is None:
+                    raise
+                sleep(delay)
 
     @classmethod
     def _close_history_from_frame(

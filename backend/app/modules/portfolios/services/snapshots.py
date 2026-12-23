@@ -346,7 +346,17 @@ class SnapshotService:
                 "Daily rows of portfolio %s not rebuilt", portfolio.id, exc_info=True
             )
             return False
-        except MarketDataUnavailableError, SQLAlchemyError:
+        except MarketDataUnavailableError as err:
+            # A provider outage (e.g. a rate limit) is expected and retried by the
+            # next run: its cause is enough, a traceback is noise.
+            logger.warning(
+                "Daily rows of portfolio %s not rebuilt: %s (%r)",
+                portfolio.id,
+                err,
+                err.__cause__,
+            )
+            return False
+        except SQLAlchemyError:
             logger.info(
                 "Daily rows of portfolio %s not rebuilt", portfolio.id, exc_info=True
             )
