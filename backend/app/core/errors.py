@@ -142,10 +142,11 @@ def register_error_handlers(app: FastAPI) -> None:
     async def api_exception_handler(request: Request, exc: APIError) -> JSONResponse:
         if exc.status_code >= status.HTTP_500_INTERNAL_SERVER_ERROR:
             logger.error(
-                "API error on %s %s: %s",
+                "API error on %s %s: %s%s",
                 request.method,
                 request.url.path,
                 exc.message,
+                f" (cause: {exc.__cause__!r})" if exc.__cause__ is not None else "",
             )
         else:
             logger.info(

@@ -31,6 +31,11 @@ MAX_CONCURRENT_REQUESTS = 6
 # (shared hosting IPs hit it in bursts that pass within seconds); a limit that
 # outlasts them fails the request like any other provider error.
 RATE_LIMIT_RETRY_DELAYS_SECONDS = (2.0, 6.0)
+# After a limit outlasted the retries, history requests fail at once for this long
+# (kept in the shared cache, so every request of the process sees it): a page asking
+# for several tickers must not wait out the retries once per ticker.
+RATE_LIMIT_COOLDOWN_SECONDS = 60.0
+_RATE_LIMITED_KEY = ("history-rate-limited",)
 YAHOO_TICKER_ALIASES = {
     "ETFBS80T.WA": "ETFBS80TR.WA",
     "BETAM40T.WA": "ETFBM40TR.WA",
@@ -39,6 +44,7 @@ YAHOO_TICKER_ALIASES = {
     "XNAS.UK": "XNAS.L",
     "DTLA.UK": "DTLA.L",
     "ICOM.UK": "ICOM.L",
+    "BRKB": "BRK-B",
 }
 
 
@@ -313,11 +319,15 @@ class YahooFinanceProvider:
                 return closes
         return {}
 
-    @staticmethod
-    def _history_frame(symbol: str, start: date, end: date) -> Any:
+    def _history_frame(self, symbol: str, start: date, end: date) -> Any:
         """One `Ticker.history` call, repeated after a pause while Yahoo answers
-        with a rate limit (`RATE_LIMIT_RETRY_DELAYS_SECONDS`); other errors and the
-        last refusal propagate."""
+        with a rate limit (`RATE_LIMIT_RETRY_DELAYS_SECONDS`). A limit that outlasts
+        the retries starts a cooldown (`RATE_LIMIT_COOLDOWN_SECONDS`) during which
+        the call is refused without asking Yahoo; other errors propagate."""
+        if self._cache is not None and self._cache.get(
+            _RATE_LIMITED_KEY, RATE_LIMIT_COOLDOWN_SECONDS
+        )[0]:
+            raise YFRateLimitError
         delays = iter(RATE_LIMIT_RETRY_DELAYS_SECONDS)
         while True:
             try:
@@ -331,6 +341,8 @@ class YahooFinanceProvider:
             except YFRateLimitError:
                 delay = next(delays, None)
                 if delay is None:
+                    if self._cache is not None:
+                        self._cache.put(_RATE_LIMITED_KEY, True)
                     raise
                 sleep(delay)
 

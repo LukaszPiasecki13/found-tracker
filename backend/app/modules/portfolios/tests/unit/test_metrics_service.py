@@ -568,14 +568,28 @@ def test_a_close_too_old_to_carry_is_not_stretched_over_the_range(
     assert result.model_dump(mode="json")["assets"] == {"AAA": [200.0] * 4}
 
 
-def test_provider_outage_fails_the_request_instead_of_drawing_zeros(
-    operation_repo: MagicMock, operations: list, prices: FakePrices
+def test_provider_outage_values_the_asset_at_its_trade_prices(
+    operation_repo: MagicMock,
+    operations: list,
+    prices: FakePrices,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     prices.failing.add("BBB")
     query = _query('["assets", "profit_vector"]')
 
-    with pytest.raises(MarketDataUnavailableError):
-        _service(operation_repo, operations, prices).portfolio_vectors(1, query)
+    body = _service(operation_repo, operations, prices).portfolio_vectors(1, query)
+
+    # 5 x 10 from its buy on day 3 - not a 502, and not zeros.
+    assert body.response.model_dump(mode="json")["assets"]["BBB"] == [
+        0.0,
+        0.0,
+        50.0,
+        50.0,
+        50.0,
+        50.0,
+        50.0,
+    ]
+    assert "Price history of BBB unavailable" in caplog.text
 
 
 def test_sold_out_ticker_without_any_price_does_not_fail_the_request(

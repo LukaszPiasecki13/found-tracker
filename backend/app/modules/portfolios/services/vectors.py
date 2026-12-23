@@ -28,8 +28,11 @@ previous implementation:
   in the range with no market price at all (delisted, unknown to the provider) is
   valued at the prices of its own buys and sells, which is an estimate and is
   logged; a currency pair with no rate at all fails its vector;
-- a vector that cannot be computed (provider down, no price or rate at all)
-  fails the request - zeros would draw a worthless portfolio;
+- a vector that cannot be computed (no price or rate at all) fails the request -
+  zeros would draw a worthless portfolio. A provider outage does not fail an
+  asset's price: the stored closes are used, and an asset without any is valued
+  at its trade prices like a delisted one (logged); a currency pair that cannot
+  be had still fails;
 - the cost and cash vectors follow the ledger: buy/sell/dividend amounts carry
   the operation's `fx_rate`, a dividend adds its income to free cash and profit.
   The operation's `fx_rate` is the rate of the day it was booked; the value uses
@@ -46,6 +49,7 @@ from itertools import groupby
 
 import numpy as np
 
+from app.core.market_data import MarketDataUnavailableError
 from app.modules.assets.exceptions import RateMissingError as AssetRateMissingError
 from app.modules.assets.models.assets import Asset
 from app.modules.assets.services.assets import AssetService
@@ -185,8 +189,8 @@ class VectorCalculator:
             return cached
 
         asset = asset_of(ordered[0])
-        history = self._stored_closes(asset, ordered)
         try:
+            history = self._stored_closes(asset, ordered)
             vector = self._daily_series(
                 ticker, history, lambda: self._current_close(asset)
             )
@@ -229,8 +233,21 @@ class VectorCalculator:
             # it); the provider's end is exclusive, so a single day asks for itself.
             lookback = start - timedelta(days=LOOKBACK_DAYS)
             end_exclusive = max(end, start + timedelta(days=1))
-            self._market_data.backfill_closes([asset], lookback, end_exclusive)
-            history, _ = self._read_closes(asset.id, start, end)
+            try:
+                self._market_data.backfill_closes([asset], lookback, end_exclusive)
+            except MarketDataUnavailableError as err:
+                # A provider outage (a rate limit, say) must not fail the chart:
+                # the stored closes are used. Without a real one (today's synthetic
+                # close alone would be stretched into a flat line) the asset falls
+                # back to its trade prices (ADR-0022). Both are logged.
+                logger.warning(
+                    "Price history of %s unavailable; using stored closes",
+                    asset.ticker,
+                )
+                if not solid:
+                    raise PriceDataMissingError(asset.ticker) from err
+            else:
+                history, _ = self._read_closes(asset.id, start, end)
         return history
 
     def _read_closes(
@@ -252,7 +269,11 @@ class VectorCalculator:
         quote = self._prices.find_close(asset.id, self._end.date())
         if quote is not None and not quote.stale:
             return quote.close
-        return self._market_data.current_price(asset.ticker)
+        try:
+            return self._market_data.current_price(asset.ticker)
+        except MarketDataUnavailableError:
+            logger.warning("Current price of %s unavailable", asset.ticker)
+            return None
 
     @property
     def base_currency(self) -> str:

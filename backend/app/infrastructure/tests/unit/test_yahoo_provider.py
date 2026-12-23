@@ -131,6 +131,7 @@ def test_fetch_quote_of_unknown_symbol_is_none(provider: YahooFinanceProvider) -
         ("XNAS.UK", "XNAS.L"),
         ("DTLA.UK", "DTLA.L"),
         ("ICOM.UK", "ICOM.L"),
+        ("BRKB", "BRK-B"),
     ],
 )
 def test_fetch_quote_uses_a_verified_alias_when_original_is_unknown(
@@ -287,6 +288,7 @@ def test_fetch_close_history_without_closes_is_empty(
         ("CSPX.UK", "CSPX.L"),
         ("ETFBS80T.WA", "ETFBS80TR.WA"),
         ("BETAM40T.WA", "ETFBM40TR.WA"),
+        ("BRKB", "BRK-B"),
     ],
 )
 def test_fetch_close_history_uses_alias_when_original_has_no_closes(
@@ -672,6 +674,25 @@ def test_a_history_rate_limit_that_persists_fails_after_the_retries(
 
     assert pauses == list(yahoo.RATE_LIMIT_RETRY_DELAYS_SECONDS)
     assert len(FakeTicker.requested) == len(pauses) + 1
+
+
+def test_a_persistent_history_rate_limit_starts_a_cooldown_for_every_ticker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.infrastructure.market_data.cache import TtlCache
+
+    pauses: list[float] = []
+    monkeypatch.setattr(yahoo, "sleep", pauses.append)
+    cached = YahooFinanceProvider(TtlCache())
+    FakeTicker.error = YFRateLimitError()
+
+    for ticker in ("AAPL", "MSFT"):
+        with pytest.raises(MarketDataUnavailableError):
+            cached.fetch_close_history(ticker, date(2026, 1, 5), date(2026, 1, 6))
+
+    # MSFT was refused at once: Yahoo was asked (and waited for) only about AAPL.
+    assert FakeTicker.requested == ["AAPL"] * 3
+    assert pauses == list(yahoo.RATE_LIMIT_RETRY_DELAYS_SECONDS)
 
 
 def test_an_empty_or_partial_download_is_not_remembered_as_no_price(
