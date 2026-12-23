@@ -5,25 +5,30 @@
     "version": "0.2.0",
     "configurations": [        
         {
-            "name": "Launch Chrome",
-            "request": "launch",
-            "type": "chrome",
-            "url": "http://localhost:5173",
-            "webRoot": "${workspaceFolder}/frontend"
-        },
-
-        {
-            "name": "Python Debugger",
+            "name": "Backend (FastAPI)",
             "type": "debugpy",
             "request": "launch",
             "python": "${workspaceFolder}/.venv/Scripts/python.exe",
             "module": "uvicorn",
             "args": [
                 "app.main:app",
-                "--reload"
+                "--reload",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "8000"
             ],
             "cwd": "${workspaceFolder}/backend",
+            "console": "integratedTerminal",
             "justMyCode": true
+        },
+
+        {
+            "name": "Frontend (Vite)",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "npm run dev -- --host 127.0.0.1 --port 5173 --strictPort",
+            "cwd": "${workspaceFolder}/frontend"
         },
 
         {
@@ -43,8 +48,9 @@
 
     "compounds": [
         {
-          "name": "Debug Frontend & Backend",
-          "configurations": ["Launch Chrome", "Python Debugger"]
+          "name": "Backend + Frontend",
+          "configurations": ["Backend (FastAPI)", "Frontend (Vite)"],
+          "stopAll": true
         }
       ]
 }
